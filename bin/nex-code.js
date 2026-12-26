@@ -869,6 +869,21 @@ function createPlainHeadlessHooks() {
 }
 
 // ─── helper: run headless task ───────────────────────────────
+/**
+ * Load the last autosaved session of this directory into the conversation.
+ * @returns {number} Restored messages, 0 when there is no session
+ */
+function restoreLastSession() {
+  const { loadSession } = require("../cli/session");
+  const { setConversationMessages } = require("../cli/agent");
+  const { getUsage, forceCompress } = require("../cli/context-engine");
+  const messages = loadSession("_autosave")?.messages || [];
+  if (messages.length === 0) return 0;
+  const tooLarge = getUsage(messages, []).percentage >= 30;
+  setConversationMessages(tooLarge ? forceCompress(messages, []).messages : messages);
+  return messages.length;
+}
+
 async function runHeadlessTask(task) {
   // ─── --decompose: split multi-file scope into sequential single-file runs ──
   if (args.includes("--decompose") && process.env.NEX_SCOPE) {
@@ -917,6 +932,13 @@ async function runHeadlessTask(task) {
       require("../cli/providers/ollama-models").OLLAMA_ROLES.strong;
     setActiveModel(headlessModel);
   }
+  // Only messages of this run count as its result
+  let restored = new Set();
+  if (args.includes("--resume")) {
+    if (restoreLastSession() === 0)
+      console.error("No previous session found, starting a new one.");
+    restored = new Set(require("../cli/agent").getConversationMessages());
+  }
   const autoOrchestrate = !args.includes("--no-auto-orchestrate") &&
     process.env.NEX_AUTO_ORCHESTRATE !== "false";
   const orchModelIdx = args.indexOf("--orchestrator-model");
@@ -953,7 +975,7 @@ async function runHeadlessTask(task) {
 
   function finishSuccess(getMessages) {
     const { sanitizeFinalAnswer } = require("../cli/format");
-    const msgs = getMessages();
+    const msgs = getMessages().filter((m) => !restored.has(m));
     const pendingTools = jsonModeState?.getPendingTools?.() || [];
     if (pendingTools.length > 0) {
       const names = pendingTools.map((entry) => entry.tool).join(", ");
@@ -1314,26 +1336,13 @@ if (promptFileIdx !== -1) {
 
       // ─── --resume: load last autosave session explicitly ──────
       if (args.includes("--resume")) {
-        const { loadSession } = require("../cli/session");
-        const { setConversationMessages } = require("../cli/agent");
-        const lastSession = loadSession("_autosave");
-        if (lastSession && lastSession.messages && lastSession.messages.length > 0) {
-          const MAX_RESTORE = 20;
-          const msgs = lastSession.messages;
-          const trimmed = msgs.length > MAX_RESTORE ? msgs.slice(-MAX_RESTORE) : msgs;
-          setConversationMessages(trimmed);
-          const { getUsage, forceCompress } = require("../cli/context-engine");
-          const usage = getUsage(trimmed, []);
-          if (usage.percentage >= 30) {
-            const { messages: compressed } = forceCompress(trimmed, []);
-            setConversationMessages(compressed);
-          }
-          const { C } = require("../cli/ui");
-          process.stdout.write(`${C.dim}Session restored (${trimmed.length} messages)${C.reset}\n`);
-        } else {
-          const { C } = require("../cli/ui");
-          process.stdout.write(`${C.yellow}No previous session found.${C.reset}\n`);
-        }
+        const { C } = require("../cli/ui");
+        const count = restoreLastSession();
+        process.stdout.write(
+          count > 0
+            ? `${C.dim}Session restored (${count} messages)${C.reset}\n`
+            : `${C.yellow}No previous session found.${C.reset}\n`,
+        );
       }
 
       const { startREPL } = require("../cli/index");

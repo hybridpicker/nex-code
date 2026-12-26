@@ -58,6 +58,57 @@ describe("headless mode (bin/nex-code.js)", () => {
     });
   });
 
+  describe("--resume with --task", () => {
+    const env = {
+      NEX_NO_DOTENV: "1",
+      NEX_MOCK_PROVIDER: "1",
+      HEADLESS_MODEL: "mock:mock-model",
+      NEX_NO_FLATRATE: "1",
+      OLLAMA_API_KEY: "",
+    };
+    let cwd;
+    beforeEach(() => {
+      cwd = fs.mkdtempSync(path.join(os.tmpdir(), "nex-resume-"));
+    });
+    afterEach(() => fs.rmSync(cwd, { recursive: true, force: true }));
+
+    const userPrompts = () =>
+      JSON.parse(
+        fs.readFileSync(path.join(cwd, ".nex/sessions/_autosave.json"), "utf8"),
+      )
+        .messages.filter((m) => m.role === "user")
+        .map((m) => String(m.content))
+        .join("\n");
+
+    it("continues the previous session", () => {
+      runCli(["--auto", "--task", "First request ALPHA."], { cwd, env });
+      runCli(["--auto", "--resume", "--task", "Second request BETA."], { cwd, env });
+      expect(userPrompts()).toMatch(/ALPHA[\s\S]*BETA/);
+    });
+
+    it("does not report the answer of the previous session as its own", () => {
+      runCli(["--auto", "--task", "First request ALPHA."], { cwd, env });
+      const r = runCli(["--auto", "--json", "--resume", "--task", "Second request BETA."], {
+        cwd,
+        env: { ...env, NEX_MOCK_NULL_RESPONSE: "1" },
+        expectError: true,
+      });
+      expect(r.exitCode).toBe(1);
+    });
+
+    it("starts fresh without the flag", () => {
+      runCli(["--auto", "--task", "First request ALPHA."], { cwd, env });
+      runCli(["--auto", "--task", "Second request BETA."], { cwd, env });
+      expect(userPrompts()).not.toContain("ALPHA");
+    });
+
+    it("keeps stdout valid JSON when there is no session yet", () => {
+      const r = runCli(["--auto", "--json", "--resume", "--task", "Hello."], { cwd, env });
+      expect(r.exitCode).toBe(0);
+      for (const line of r.stdout.trim().split("\n")) JSON.parse(line);
+    });
+  });
+
   describe("headless fail-closed behavior", () => {
     it("exits non-zero when the run ends without a final assistant response", () => {
       const r = runCli(
