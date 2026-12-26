@@ -63,7 +63,8 @@ const FORBIDDEN_PATTERNS = [
   /\bsocat\b/,
   // Indirect code execution
   /python3?\s+-c\s/,
-  /node\s+-e\s/,
+  // node -e is no more powerful than `node file.js`; only secret access is blocked
+  /node\s+-e\s[\s\S]*(?:\.env\b|\.ssh\b|credentials)/i,
   /perl\s+-e\s/,
   /ruby\s+-e\s/,
   // History access — only standalone `history` command (not `dnf history`, `git log --history`, etc.)
@@ -83,6 +84,7 @@ const FORBIDDEN_PATTERNS = [
 // tool — cat, grep, awk, sed, etc. — all expose secrets in tool output).
 const SSH_FORBIDDEN_PATTERNS = [
   ...FORBIDDEN_PATTERNS,
+  /node\s+-e\s/,
   // .env exposure via any read command (cat is already in FORBIDDEN_PATTERNS, add the rest)
   /\bgrep\b.*\.env\b/,
   /\bawk\b.*\.env\b/,

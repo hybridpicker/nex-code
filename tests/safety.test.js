@@ -1,5 +1,6 @@
 const {
   isForbidden,
+  isSSHForbidden,
   isDangerous,
   isCritical,
   isBashPathForbidden,
@@ -611,8 +612,25 @@ describe("safety.js", () => {
       expect(isForbidden('python -c "import os"')).not.toBeNull();
     });
 
-    it("blocks node -e", () => {
-      expect(isForbidden('node -e "process.exit(1)"')).not.toBeNull();
+    it("allows node -e for quick checks", () => {
+      expect(
+        isForbidden(`node -e "console.log(require('./src/app').run())"`),
+      ).toBeNull();
+      expect(isForbidden("node -e '\nrequire(\"./a\");\n'")).toBeNull();
+    });
+
+    it("blocks node -e that reaches for secrets", () => {
+      for (const code of [
+        "console.log(process.env)",
+        "fs.readFileSync('.env')",
+        "\nfs.readFileSync('/home/u/.ssh/id_rsa')",
+        "require('./credentials.json')",
+      ])
+        expect(isForbidden(`node -e "${code}"`)).not.toBeNull();
+    });
+
+    it("blocks node -e on remote hosts", () => {
+      expect(isSSHForbidden('node -e "console.log(1)"')).not.toBeNull();
     });
 
     it("blocks perl -e", () => {

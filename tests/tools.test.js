@@ -1548,9 +1548,9 @@ describe("tools.js", () => {
       expect(result).toContain("HINT");
     });
 
-    it("hints for node -e", async () => {
+    it("hints for node -e that reads the environment", async () => {
       const result = await executeTool("bash", {
-        command: 'node -e "console.log(1)"',
+        command: 'node -e "console.log(process.env)"',
       });
       expect(result).toContain("BLOCKED");
       expect(result).toContain("HINT");
@@ -4018,12 +4018,12 @@ describe("tools.js", () => {
       expect(result).toContain("HINT");
     });
 
-    it("node -e is blocked with hint", async () => {
+    it("runs node -e", async () => {
       const result = await executeTool("bash", {
-        command: 'node -e "console.log(1)"',
+        command: 'node -e "console.log(40 + 2)"',
       });
-      expect(result).toContain("BLOCKED");
-      expect(result).toContain("HINT");
+      expect(result).toContain("42");
+      expect(result).not.toContain("BLOCKED");
     });
 
     it("curl POST is blocked with hint", async () => {

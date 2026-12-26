@@ -312,7 +312,7 @@ function getBlockedHint(cmd) {
     return "Inline python -c is blocked. Write a temporary script file and run it with `python3 script.py` instead.";
   }
   if (/node\s+-e\s/.test(cmd)) {
-    return "Inline node -e is blocked. Write a temporary script file and run it with `node script.js` instead.";
+    return "node -e may not access environment variables, .env, .ssh or credentials files.";
   }
   if (/curl.*-X\s*POST|curl.*--data/.test(cmd)) {
     return "curl POST is blocked to prevent data exfiltration. Use the application's own API client or ask the user to run the request.";
