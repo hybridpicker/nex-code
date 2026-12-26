@@ -784,7 +784,7 @@ describe("formatSectionHeader()", () => {
       ],
       1,
     );
-    expect(out).toContain("INSPECT");
+    expect(out).toContain("Read");
     expect(out).toContain("src/index.js");
   });
 
@@ -793,7 +793,7 @@ describe("formatSectionHeader()", () => {
       [{ fnName: "bash", args: { command: "npm test" }, canExecute: true }],
       1,
     );
-    expect(out).toContain("EXECUTE");
+    expect(out).toContain("Bash");
     expect(out).toContain("npm test");
   });
 
@@ -802,7 +802,7 @@ describe("formatSectionHeader()", () => {
       [{ fnName: "web_search", args: { query: "node js" }, canExecute: true }],
       1,
     );
-    expect(out).toContain("EXPLORE");
+    expect(out).toContain("WebSearch");
     expect(out).toContain("node js");
   });
 
@@ -811,11 +811,11 @@ describe("formatSectionHeader()", () => {
       [{ fnName: "grep", args: { pattern: "TODO" }, canExecute: true }],
       1,
     );
-    expect(out).toContain("INSPECT");
+    expect(out).toContain("Grep");
     expect(out).toContain("TODO");
   });
 
-  it("formats multi-tool with semantic flow", () => {
+  it("counts repeated calls of the same tool", () => {
     const out = formatSectionHeader(
       [
         { fnName: "read_file", args: { path: "a.js" }, canExecute: true },
@@ -823,8 +823,8 @@ describe("formatSectionHeader()", () => {
       ],
       1,
     );
-    expect(out).toContain("Inspect");
-    expect(out).toContain("a.js");
+    expect(out).toContain("Read ×2");
+    expect(out).toContain("a.js · b.js");
   });
 
   it("formats multi-tool with different semantic stages", () => {
@@ -851,6 +851,15 @@ describe("formatSectionHeader()", () => {
       1,
     );
     expect(out).toContain("+1");
+  });
+
+  it("keeps a multi-line command on one header line", () => {
+    const out = formatSectionHeader(
+      [{ fnName: "bash", args: { command: "cd app\nnpm test" }, canExecute: true }],
+      1,
+    );
+    expect(out).toContain("cd app npm test");
+    expect(out).not.toContain("\n");
   });
 
   it("filters out tools with canExecute=false", () => {
@@ -1027,5 +1036,19 @@ describe("sanitizeFinalAnswer()", () => {
       "Running the suite showed 12 passing tests.",
     ].join("\n");
     expect(sanitizeFinalAnswer(answer)).toBe(answer);
+  });
+});
+
+describe("formatToolSummary() command line", () => {
+  const args = { command: "npm test" };
+
+  it("does not repeat a command that its header already shows", () => {
+    const out = formatToolSummary("bash", args, "ok", false, { solo: true });
+    expect(out).toContain("ok");
+    expect(out).not.toContain("npm test");
+  });
+
+  it("names the command when several tools share a header", () => {
+    expect(formatToolSummary("bash", args, "ok", false)).toContain("npm test");
   });
 });

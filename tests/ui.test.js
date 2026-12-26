@@ -308,7 +308,7 @@ describe("ui.js", () => {
         "ERROR: command not found",
         true,
       );
-      expect(result).toContain("Execute");
+      expect(result).toContain("⎿");
       expect(result).toContain("command not found");
     });
 
@@ -331,7 +331,7 @@ describe("ui.js", () => {
         "file1\nfile2",
         false,
       );
-      expect(result).toContain("Execute");
+      expect(result).toContain("⎿");
     });
 
     // read_file
@@ -549,7 +549,7 @@ describe("ui.js", () => {
         "abc123 feat: stuff",
         false,
       );
-      expect(result).toContain("Verify");
+      expect(result).toContain("⎿");
     });
 
     // web tools
@@ -627,7 +627,7 @@ describe("ui.js", () => {
     // edge cases
     it("handles null/undefined result", () => {
       const result = formatToolSummary("bash", { command: "ls" }, null, false);
-      expect(result).toContain("Execute");
+      expect(result).toContain("⎿");
     });
 
     it("handles missing args", () => {

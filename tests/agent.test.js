@@ -5747,7 +5747,7 @@ describe("agent.js", () => {
           (l) =>
             l.includes("actions") ||
             l.includes("tools") ||
-            l.includes("Inspect"),
+            l.includes("Read ×7"),
         ),
       ).toBe(true);
     });

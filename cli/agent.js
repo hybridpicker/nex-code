@@ -2221,8 +2221,9 @@ function _argPreview(name, args) {
 /**
  * Execute a single prepared tool and return { msg, summary }.
  * @param {boolean} quiet - suppress formatToolCall/formatResult output
+ * @param {boolean} solo - the only tool of its step
  */
-async function executeSingleTool(prep, quiet = false) {
+async function executeSingleTool(prep, quiet = false, solo = false) {
   if (!quiet) {
     console.log(formatToolCall(prep.fnName, prep.args));
   }
@@ -2331,7 +2332,9 @@ async function executeSingleTool(prep, quiet = false) {
       : safeResult;
 
   const isError = _isToolResultError(prep.fnName, truncated);
-  const summary = formatToolSummary(prep.fnName, prep.args, truncated, isError);
+  const summary = formatToolSummary(prep.fnName, prep.args, truncated, isError, {
+    solo,
+  });
 
   if (!quiet) {
     console.log(summary);
@@ -2453,6 +2456,7 @@ function detectRootCause(text) {
 async function executeBatch(prepared, quiet = false, options = {}) {
   const results = new Array(prepared.length);
   const summaries = [];
+  const solo = prepared.length === 1;
   let batch = [];
 
   // Quiet mode: show a single spinner for all tools
@@ -2478,7 +2482,7 @@ async function executeBatch(prepared, quiet = false, options = {}) {
     if (batch.length === 0) return;
     if (batch.length === 1) {
       const idx = batch[0];
-      const { msg, summary } = await executeSingleTool(prepared[idx], quiet);
+      const { msg, summary } = await executeSingleTool(prepared[idx], quiet, solo);
       results[idx] = msg;
       summaries.push(summary);
     } else {
@@ -2518,7 +2522,7 @@ async function executeBatch(prepared, quiet = false, options = {}) {
         spinner.stop();
         spinner = null;
       }
-      const { msg, summary } = await executeSingleTool(prep, quiet);
+      const { msg, summary } = await executeSingleTool(prep, quiet, solo);
       results[i] = msg;
       summaries.push(summary);
     } else {

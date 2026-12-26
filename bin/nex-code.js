@@ -859,7 +859,15 @@ function createPlainHeadlessHooks() {
         streamedText += text || "";
       },
       onThinkingToken() {},
-      onToolStart() {},
+      onToolStart(fnName, toolArgs) {
+        // Show progress in a terminal; piped runs keep stderr clean
+        if (!process.stderr.isTTY) return;
+        const { formatSectionHeader } = require("../cli/format");
+        passthroughStderr.call(
+          process.stderr,
+          `\x1b[2K\r${formatSectionHeader([{ fnName, args: toolArgs }], 1)}\n`,
+        );
+      },
       onToolEnd() {},
     },
     getStreamedText() {

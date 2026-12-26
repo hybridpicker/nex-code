@@ -243,25 +243,32 @@ function getToolStage(fnName) {
   };
 }
 
-function formatStageBadge(fnName) {
-  const stage = getToolStage(fnName);
-  return `${stage.accent}${C.bold}${stage.icon} ${stage.label.toUpperCase()}${T.reset}`;
-}
-
 function _humanizeLabel(name) {
   return name
     .replace(/_/g, " ")
     .replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
-function _compactPrimaryArg(fnName, args = {}) {
-  if (args.path) return _shortPath(args.path);
-  if (args.file) return _shortPath(args.file);
-  if (args.query) return String(args.query).substring(0, 44);
-  if (args.pattern) return String(args.pattern).substring(0, 44);
-  if (args.url) return String(args.url).substring(0, 44);
-  if (args.command) return String(args.command).substring(0, 44);
-  return TOOL_LABELS[fnName] || _humanizeLabel(fnName);
+/** Action name for a header. Tools that wrap a command keep their own name. */
+function _headerLabel(fnName) {
+  const label = TOOL_LABELS[fnName];
+  return !label || (label === "Bash" && fnName !== "bash")
+    ? _humanizeLabel(fnName)
+    : label;
+}
+
+/** First argument worth showing, on one line and clipped to the terminal. */
+function _compactPrimaryArg(args = {}, max = _headerArgWidth()) {
+  const file = args.path || args.file;
+  const value = file
+    ? _shortPath(file)
+    : args.query || args.pattern || args.url || args.command || "";
+  const text = String(value).replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.substring(0, max - 1)}…` : text;
+}
+
+function _headerArgWidth() {
+  return Math.max(24, Math.min(100, (process.stdout.columns || 80) - 24));
 }
 
 function _extractNumberedLines(text) {
@@ -436,8 +443,8 @@ function _buildFlowTitle(tools) {
     }
   }
   if (stages.length === 0) return "";
-  if (stages.length <= 3) return stages.join(`${C.dim} → ${C.reset}`);
-  return `${stages.slice(0, 3).join(`${C.dim} → ${C.reset}`)}${C.dim} → +${stages.length - 3}${C.reset}`;
+  const shown = stages.slice(0, 3).join(" → ");
+  return stages.length > 3 ? `${shown} → +${stages.length - 3}` : shown;
 }
 
 /**
@@ -463,26 +470,26 @@ function formatSectionHeader(prepared, stepNum, isError = false, frame = null) {
     return `${_dot("", isError, frame)}  Step ${stepNum}`;
   }
 
-  if (tools.length === 1) {
-    const t = tools[0];
+  const argOf = (t, max) => {
     const a = t.args || {};
-    const target = _compactPrimaryArg(t.fnName, {
-      ...a,
-      path: a._originalPath || a.path,
-    });
-    return `${_dot(t.fnName, isError, frame)} ${formatStageBadge(t.fnName)}  ${C.bold}${target}${C.reset}`;
+    return _compactPrimaryArg({ ...a, path: a._originalPath || a.path }, max);
+  };
+  const firstFn = tools[0].fnName;
+  const dot = _dot(firstFn, isError, frame);
+
+  if (tools.length === 1) {
+    const target = argOf(tools[0]);
+    return `${dot} ${C.bold}${_headerLabel(firstFn)}${C.reset}${target ? ` ${target}` : ""}`;
   }
 
-  // Multi-tool: show the semantic flow instead of a plain tool list
-  const firstFn = tools[0].fnName;
-  const title = _buildFlowTitle(tools) || `${tools.length} tools`;
-  const focus = tools
-    .slice(0, 2)
-    .map((t) => _compactPrimaryArg(t.fnName, t.args || {}))
-    .filter(Boolean)
-    .join(`${C.dim} · ${C.reset}`);
-  const focusStr = focus ? `  ${T.subtle}·${T.reset} ${C.dim}${focus}${C.reset}` : "";
-  return `${_dot(firstFn, isError, frame)} ${formatStageBadge(firstFn)}  ${C.bold}${title}${C.reset}${focusStr}`;
+  // Several tools: name the tool when they are all the same, else the flow
+  const sameTool = tools.every((t) => t.fnName === firstFn);
+  const title = sameTool
+    ? `${_headerLabel(firstFn)} ×${tools.length}`
+    : _buildFlowTitle(tools);
+  const focus = tools.slice(0, 2).map((t) => argOf(t, 32)).filter(Boolean);
+  if (focus.length > 0 && tools.length > 2) focus.push(`+${tools.length - 2}`);
+  return `${dot} ${C.bold}${title}${C.reset}${focus.length ? `  ${C.dim}${focus.join(" · ")}${C.reset}` : ""}`;
 }
 
 function formatToolCall(name, args) {
@@ -710,11 +717,13 @@ function getToolSpinnerText(name, args) {
 /**
  * Compact 1-line summary for a tool execution result.
  * Displayed below the tool-call header as:  ⎿  Human-readable summary
+ * @param {{ solo?: boolean }} [options] - solo: the header above names this
+ *   tool alone, so a command that fits there is not repeated
  */
-function formatToolSummary(name, args, result, isError) {
+function formatToolSummary(name, args, result, isError, options = {}) {
   const r = String(result || "");
   const stage = getToolStage(name);
-  const cardPrefix = `  ${T.subtle}│${T.reset} ${stage.accent}${C.bold}${stage.label}${T.reset} ${T.subtle}·${T.reset} `;
+  const cardPrefix = `  ${T.subtle}${_hasUni() ? "⎿" : "|"}${T.reset}  `;
 
   if (isError) {
     const firstLine = r.split("\n")[0];
@@ -760,6 +769,7 @@ function formatToolSummary(name, args, result, isError) {
         summary = `Read ${count} line${count !== 1 ? "s" : ""}${fileHint}`;
       }
       const preview = _formatCodePreviewLines(args.path, numberedLines, {
+        indent: "     ",
         maxLines: 4,
         maxContent: 120,
       });
@@ -805,7 +815,7 @@ function formatToolSummary(name, args, result, isError) {
         args.old_text,
         args.new_text,
         {
-          indent: "    ",
+          indent: "     ",
           maxLines: 4,
           maxContent: 96,
         },
@@ -829,7 +839,7 @@ function formatToolSummary(name, args, result, isError) {
       const fnameStr = fname ? `  ${T.muted}${fname}${T.reset}` : "";
       summary = `${patches.length} patch${patches.length !== 1 ? "es" : ""}  ${T.diff_rem}−${totalRemoved}${T.reset}  ${T.diff_add}+${totalAdded}${T.reset}${fnameStr}`;
       const patchPreview = _formatPatchPreview(args.path, patches, {
-        indent: "    ",
+        indent: "     ",
         maxPatches: 3,
         maxLinesPerSide: 2,
         maxContent: 92,
@@ -866,22 +876,27 @@ function formatToolSummary(name, args, result, isError) {
         const lines = shown.map((l, i) =>
           i === 0
             ? `${icon} ${T.muted}${l.substring(0, 120)}${T.reset}`
-            : `    ${T.muted}${l.substring(0, 120)}${T.reset}`,
+            : `     ${T.muted}${l.substring(0, 120)}${T.reset}`,
         );
         if (more > 0) {
           const ellipsis = failed
-            ? `    ${T.subtle}${more} lines above…${T.reset}`
-            : `    ${T.subtle}… +${more} lines${T.reset}`;
+            ? `     ${T.subtle}${more} lines above…${T.reset}`
+            : `     ${T.subtle}… +${more} lines${T.reset}`;
           failed ? lines.unshift(ellipsis) : lines.push(ellipsis);
         }
         summary = lines.join("\n");
       }
-      const commandPreview = _formatCommandPreview(args.command, {
-        indent: "     ",
-        maxLines: 2,
-        maxContent: 108,
-      });
-      if (commandPreview) summary = `${commandPreview}\n${summary}`;
+      const command = String(args.command || "");
+      const inHeader =
+        options.solo && !command.includes("\n") && command.length <= _headerArgWidth();
+      if (command && !inHeader) {
+        const preview = _formatCommandPreview(command, {
+          indent: "     ",
+          maxLines: 2,
+          maxContent: 108,
+        }).trimStart();
+        summary = `${preview}\n     ${summary}`;
+      }
       break;
     }
     case "grep":
@@ -922,17 +937,17 @@ function formatToolSummary(name, args, result, isError) {
           return `${label}  ${snippet}`;
         }
         const searchRoot = args.path
-          ? `\n    ${T.subtle}path:${T.reset} ${T.muted}${String(args.path).substring(0, 70)}${T.reset}`
+          ? `\n     ${T.subtle}path:${T.reset} ${T.muted}${String(args.path).substring(0, 70)}${T.reset}`
           : "";
         const preview = lines
           .slice(0, 5)
           .map((l, i) =>
             i === 0
-              ? `${header}${searchRoot}\n    ${fmtGrepLine(l)}`
-              : `    ${fmtGrepLine(l)}`,
+              ? `${header}${searchRoot}\n     ${fmtGrepLine(l)}`
+              : `     ${fmtGrepLine(l)}`,
           );
         const more = lines.length - 5;
-        if (more > 0) preview.push(`    ${T.subtle}… +${more} more matches${T.reset}`);
+        if (more > 0) preview.push(`     ${T.subtle}… +${more} more matches${T.reset}`);
         summary = preview.join("\n");
       }
       break;
@@ -949,10 +964,10 @@ function formatToolSummary(name, args, result, isError) {
         const count = allFiles.length;
         const shown = allFiles.slice(0, 8);
         const more = count - shown.length;
-        const lines = shown.map((f) => `    ${T.muted}${f}${T.reset}`);
-        if (more > 0) lines.push(`    ${T.subtle}… +${more} more files${T.reset}`);
+        const lines = shown.map((f) => `     ${T.muted}${f}${T.reset}`);
+        if (more > 0) lines.push(`     ${T.subtle}… +${more} more files${T.reset}`);
         const rootHint = args.path
-          ? `\n    ${T.subtle}path:${T.reset} ${T.muted}${String(args.path).substring(0, 70)}${T.reset}`
+          ? `\n     ${T.subtle}path:${T.reset} ${T.muted}${String(args.path).substring(0, 70)}${T.reset}`
           : "";
         summary =
           `${count} file${count !== 1 ? "s" : ""}${globPatternHint}${rootHint}` +
@@ -1130,12 +1145,12 @@ function formatToolSummary(name, args, result, isError) {
         const lines = shown.map((l, i) =>
           i === 0
             ? `${icon} ${T.muted}${l.substring(0, 120)}${T.reset}`
-            : `    ${T.muted}${l.substring(0, 120)}${T.reset}`,
+            : `     ${T.muted}${l.substring(0, 120)}${T.reset}`,
         );
         if (more > 0) {
           const ellipsis = failed
-            ? `    ${T.subtle}${more} lines above…${T.reset}`
-            : `    ${T.subtle}… +${more} lines${T.reset}`;
+            ? `     ${T.subtle}${more} lines above…${T.reset}`
+            : `     ${T.subtle}… +${more} lines${T.reset}`;
           failed ? lines.unshift(ellipsis) : lines.push(ellipsis);
         }
         summary = lines.join("\n");
