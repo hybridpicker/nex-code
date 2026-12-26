@@ -7181,7 +7181,16 @@ function _leanHost(prompt) {
         : tools;
     },
     getAbortSignal: () => _getAbortSignal(),
-    prepareToolCall,
+    async prepareToolCall(tc) {
+      const prep = await prepareToolCall(tc);
+      const blocked = prep.canExecute && _leanShrinkBlock(prep);
+      if (!blocked) return prep;
+      return {
+        ...prep,
+        canExecute: false,
+        errorResult: { role: "tool", content: blocked, tool_call_id: prep.callId },
+      };
+    },
     executeTool: (prep) => executeSingleTool(prep, true),
     isToolError: _isToolResultError,
     gitPreflight: () => _leanGitPreflight(prompt),
@@ -7203,6 +7212,34 @@ function _leanHost(prompt) {
       _lastApiError = message;
     },
   };
+}
+
+/** Refuse to replace a file with a much shorter one that the model has not read. */
+function _leanShrinkBlock({ fnName, args, callId }) {
+  if (fnName !== "write_file" || !args?.path) return null;
+  const target = path.resolve(process.cwd(), args.path);
+  let size;
+  try {
+    size = fsSync.statSync(target).size;
+  } catch {
+    return null; // new file
+  }
+  const newSize = Buffer.byteLength(args.content || "", "utf8");
+  if (size <= 200 || newSize >= size * 0.6) return null;
+  const known = conversationMessages.some((m) =>
+    (m.tool_calls || []).some((tc) => {
+      if (tc.id === callId) return false;
+      if (!["read_file", "write_file"].includes(tc.function?.name)) return false;
+      const seen = parseToolArgs(tc.function.arguments)?.path;
+      if (!seen || path.resolve(process.cwd(), seen) !== target) return false;
+      const result = conversationMessages.find((r) => r.tool_call_id === tc.id);
+      return !!result && !_isToolResultError(tc.function.name, String(result.content));
+    }),
+  );
+  return known
+    ? null
+    : `BLOCKED: write_file("${args.path}") would shrink the file from ${size} to ${newSize} bytes, ` +
+        "but you have not read it. Read it first, or change it with edit_file.";
 }
 
 async function _buildLeanSystemPrompt(prompt) {

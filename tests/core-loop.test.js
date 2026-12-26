@@ -642,6 +642,20 @@ describe("processInput with NEX_CORE=lean", () => {
     expect(fs.existsSync("out.txt")).toBe(false);
   });
 
+  test("a file is not replaced by a much shorter one before it was read", async () => {
+    const original = "const a = 1;\n".repeat(40);
+    fs.writeFileSync("a.js", original);
+    const write = call("write_file", { path: "a.js", content: "// rest\n" });
+    script(calls(write), answer("Blocked."));
+    await agent.processInput("shorten a.js", hooks());
+    expect(toolResults()[0]).toContain("BLOCKED");
+    expect(fs.readFileSync("a.js", "utf8")).toBe(original);
+
+    script(calls(call("read_file", { path: "./a.js" })), calls(write), answer("Done."));
+    await agent.processInput("read it first", hooks());
+    expect(fs.readFileSync("a.js", "utf8")).toBe("// rest\n");
+  });
+
   test("denied tools, scope and plan mode are enforced", async () => {
     const write = async () => {
       script(
