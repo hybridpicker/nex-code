@@ -89,6 +89,34 @@ describe("theme.js", () => {
     });
   });
 
+  describe("first run without a terminal", () => {
+    it("prints no errors and does not cache the fallback", () => {
+      const fs = require("fs");
+      const os = require("os");
+      const path = require("path");
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "nex-theme-"));
+      const homedir = jest.spyOn(os, "homedir").mockReturnValue(home);
+      const error = jest.spyOn(console, "error").mockImplementation(() => {});
+      jest.doMock("child_process", () => ({
+        execFileSync: () => {
+          throw new Error("no terminal");
+        },
+      }));
+      delete process.env.NEX_THEME;
+      delete process.env.COLORFGBG;
+      try {
+        expect(require("../cli/theme").isDark).toBe(true);
+        expect(error).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(home, ".nex-code"))).toBe(false);
+      } finally {
+        jest.dontMock("child_process");
+        homedir.mockRestore();
+        error.mockRestore();
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    });
+  });
+
   // ─── DARK theme key completeness ───────────────────────────
   describe("DARK theme keys", () => {
     it("has all required semantic keys", () => {

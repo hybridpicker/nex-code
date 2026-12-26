@@ -90,7 +90,9 @@ function _readCache(key) {
     const raw = fs.readFileSync(_cacheFile(), "utf8");
     const obj = JSON.parse(raw);
     if (obj && typeof obj[key] === "boolean") return obj[key];
-  } catch (e) { console.error("readThemeCache failed:", e.message); }
+  } catch {
+    /* no cache yet, or unreadable: fall through to detection */
+  }
   return null;
 }
 
@@ -103,7 +105,9 @@ function _writeCache(key, value) {
     let obj = {};
     try {
       obj = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch (e) { console.error("theme cache failed:", e.message); }
+    } catch {
+      /* first run or corrupt file: start a new cache */
+    }
     obj[key] = value;
     // Keep the cache small — drop oldest entries when > 50 keys
     const keys = Object.keys(obj);
@@ -138,9 +142,11 @@ function detectDarkBackground() {
 
   // Cache miss → query the terminal directly
   const queried = _queryBgViaPython();
-  const result = queried !== null ? queried : true; // fallback: dark
-  _writeCache(sessionKey, result);
-  return result;
+  // Cache only real answers. Caching the fallback would pin the dark theme for
+  // every later session after a single run without a TTY.
+  if (queried === null) return true;
+  _writeCache(sessionKey, queried);
+  return queried;
 }
 
 const isDark = detectDarkBackground();
