@@ -6157,16 +6157,46 @@ describe("agent.js", () => {
         true,
       );
 
+      const fs = require("fs");
+      const path = require("path");
+      const os = require("os");
+      const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "nex-direct-"));
+      const cwd = jest.spyOn(process, "cwd").mockReturnValue(emptyDir);
       mockStream("function flattenDeep(input) { return input; }");
-      await processInput(
-        "Write a JavaScript function flattenDeep(input) that preserves order.",
-      );
+      try {
+        await processInput(
+          "Write a JavaScript function flattenDeep(input) that preserves order.",
+        );
+      } finally {
+        cwd.mockRestore();
+        fs.rmSync(emptyDir, { recursive: true, force: true });
+      }
 
       expect(callStream.mock.calls[0][1]).toEqual([]);
       const sysMsg = callStream.mock.calls[0][0][0].content;
       expect(sysMsg).toContain("Current Turn Direct Answer Mode");
       expect(sysMsg).toContain("preserve left-to-right order");
       expect(sysMsg).toContain("must not mutate");
+    });
+
+    it("keeps tools when the same kind of request is made inside a project", async () => {
+      const fs = require("fs");
+      const path = require("path");
+      const os = require("os");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nex-project-"));
+      fs.writeFileSync(path.join(dir, "server.js"), "// app\n");
+      const cwd = jest.spyOn(process, "cwd").mockReturnValue(dir);
+      mockStream("Done.");
+      try {
+        await processInput("Add a Dockerfile for this Node.js service.");
+      } finally {
+        cwd.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+
+      const [messages, tools] = callStream.mock.calls[0];
+      expect(tools.map((t) => t.function.name)).toContain("write_file");
+      expect(messages[0].content).not.toMatch(/Direct Answer (Mode|Override)/);
     });
   });
 

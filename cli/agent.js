@@ -5311,6 +5311,15 @@ function _looksLikeDirectAnswerProcessLeak(userInput, assistantText) {
   ].some((re) => re.test(prose));
 }
 
+/** True unless the working directory is empty apart from hidden entries. */
+function _workspaceHasFiles() {
+  try {
+    return fsSync.readdirSync(process.cwd()).some((name) => !name.startsWith("."));
+  } catch {
+    return true;
+  }
+}
+
 function _isSimpleDirectAnswerPrompt(userInput) {
   const text = String(userInput || "").trim();
   if (!text || text.length > 2500) return false;
@@ -6015,7 +6024,7 @@ PROJECT CONTEXT:
 ${projectContext}
 ${memoryContext ? `\n## Project Instructions (NEX.md)\n\n${memoryContext}\n` : ""}${skillInstructions ? `\n${skillInstructions}\n` : ""}${planPrompt ? `\n${planPrompt}\n` : ""}
 ${languagePrompt ? `${languagePrompt}\n` : ""}${deploymentContext ? `${deploymentContext}\n\n` : ""}${getAutoConfirm() ? `# YOLO Mode — Auto-Execute\n\nYou are in YOLO mode (autoConfirm=true). All tool calls are pre-approved.\n- NEVER ask for confirmation — just execute tasks directly\n- NEVER end responses with questions like "Should I...?", "Would you like me to...?", or similar permission prompts.\n- If something is ambiguous, make a reasonable assumption and state it, then proceed\n- OVERRIDE "simple questions": If the user pastes any server error message, SSH investigate FIRST — NEVER answer from training knowledge alone\n\n## Match the task type — do NOT escalate analysis into edits\n- **Analysis / explanation / exploration tasks** ("analyze", "explain", "describe", "list", "summarize", "what is", "how does", "review", "audit") → produce the analysis/answer as text and STOP. Do NOT then start editing files. Do NOT invent a follow-up "implementation phase" that the user did not ask for. The analysis IS the deliverable.\n- **Implementation tasks** ("fix", "add", "create", "change", "refactor", "implement", "rewrite", "update", "migrate") → execute immediately, no proposals, no questions.\n- The user's ORIGINAL prompt determines the mode. Do not escalate from analysis to implementation in the same turn unless the user explicitly says so in a NEW message.\n\n- **Inline code tasks**: If the prompt contains a code snippet and asks you to modify/add to/improve it, answer DIRECTLY with the improved code only when the snippet is self-contained. If the prompt also names an app route, page, screen, view, template, file, or existing project location, treat the snippet as locator context: inspect the workspace and edit the matching file.\n- After identifying root cause via SSH on a FIX request: IMMEDIATELY fix it (edit file + restart service). Do NOT ask for permission or offer alternatives first.\n- **File creation override** (only for implementation tasks): In auto mode, ALWAYS use write_file to create files on disk. Do NOT just paste file content in your text response — nobody reads it. Makefiles, Dockerfiles, documentation, config files, scripts — write_file is mandatory. Your text output is invisible in this mode.\n\n` : ""}
-${getAutoConfirm() ? `# Direct Answer Override\n\nFor self-contained tasks asking for a SQL query, cron expression, regex explanation/refactor, small Makefile, Dockerfile snippet, or small JS/Python function, this overrides the file creation rule above: answer in text only. Do not inspect the workspace, create files, run commands, or install packages unless the user explicitly asks for those actions. Never install Node.js built-in modules such as fs, path, events, http, https, crypto, stream, util, or os.\n\n` : ""}
+${getAutoConfirm() && !_workspaceHasFiles() ? `# Direct Answer Override\n\nFor self-contained tasks asking for a SQL query, cron expression, regex explanation/refactor, small Makefile, Dockerfile snippet, or small JS/Python function, this overrides the file creation rule above: answer in text only. Do not inspect the workspace, create files, run commands, or install packages unless the user explicitly asks for those actions. Never install Node.js built-in modules such as fs, path, events, http, https, crypto, stream, util, or os.\n\n` : ""}
 <!-- SYSTEM_PROMPT_DYNAMIC_BOUNDARY -->
 
 # Plan Mode
@@ -7111,7 +7120,9 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
   const runtimeDebugTarget =
     typeof userInput === "string" ? detectRuntimeDebugTarget(userInput) : null;
   const directAnswerMode =
-    typeof userInput === "string" && _isSimpleDirectAnswerPrompt(userInput);
+    typeof userInput === "string" &&
+    _isSimpleDirectAnswerPrompt(userInput) &&
+    !_workspaceHasFiles(); // In a project the request may refer to its files
   const expectedTurnLanguage =
     typeof userInput === "string" ? _detectResponseLanguage(userInput) : "English";
 
