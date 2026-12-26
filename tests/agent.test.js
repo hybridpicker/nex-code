@@ -339,6 +339,7 @@ const {
   setAbortSignalGetter,
   setMaxIterations,
   _inferVerificationCommands,
+  _buildPostEditVerifyPrompt,
   _inferRelevantTests,
   _inferSymbolTargets,
   _extractExactVerificationOnlyCommand,
@@ -6781,6 +6782,58 @@ describe("agent.js", () => {
         readSpy.mockRestore();
         indexSpy.mockRestore();
       }
+    });
+  });
+
+  describe("verification hints without project checks", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const pkgPath = path.join(process.cwd(), "package.json");
+    let spies = [];
+
+    function mockPackage(pkg) {
+      const indexEngine = require("../cli/index-engine");
+      spies = [
+        jest.spyOn(fs, "existsSync").mockImplementation((p) => p === pkgPath),
+        jest.spyOn(fs, "readFileSync").mockImplementation((p) => {
+          if (p === pkgPath) return JSON.stringify(pkg);
+          throw new Error(`unexpected read: ${p}`);
+        }),
+        jest.spyOn(indexEngine, "getFileIndex").mockReturnValue([]),
+      ];
+    }
+
+    afterEach(() => spies.forEach((spy) => spy.mockRestore()));
+
+    it("suggests no script that package.json does not define", async () => {
+      mockPackage({ name: "agent-test" });
+      expect(await _inferVerificationCommands(new Set(["conf/app.conf"]))).toEqual([]);
+      expect(await _inferVerificationCommands(new Set(["src/app.ts"]))).toEqual([]);
+    });
+
+    it("suggests the check scripts that exist", async () => {
+      mockPackage({ name: "agent-test", scripts: { lint: "eslint ." } });
+      expect(await _inferVerificationCommands(new Set(["src/app.js"]))).toEqual([
+        "npm run lint",
+      ]);
+    });
+
+    it("asks for the check instead of a re-read when one exists", () => {
+      const prompt = _buildPostEditVerifyPrompt(new Set(["src/app.js"]), ["npm test"], []);
+      expect(prompt).toContain("npm test");
+      expect(prompt).not.toContain("read_file the modified");
+    });
+
+    it("asks to execute changed code when no check script exists", () => {
+      const prompt = _buildPostEditVerifyPrompt(new Set(["conf/app.conf", "src/app.py"]), [], []);
+      expect(prompt).toMatch(/execute the changed code once/i);
+      expect(prompt).not.toMatch(/back once/i);
+    });
+
+    it("accepts one readback when no check exists", () => {
+      const prompt = _buildPostEditVerifyPrompt(new Set(["conf/app.conf"]), [], []);
+      expect(prompt).toMatch(/read the changed file\(s\) back once/i);
+      expect(prompt).not.toMatch(/run the narrowest/i);
     });
   });
 

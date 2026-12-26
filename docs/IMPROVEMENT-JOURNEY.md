@@ -869,3 +869,32 @@ task lost all progress tracking on restart.
 **Fix:** The active list is saved atomically to `.nex/tasks.json` on every
 change and reloaded on first access in a new process. Fully finished lists
 are discarded instead of resurrected; corrupt files are ignored.
+
+## Comparison Rounds (2026-12)
+
+Measured with `scripts/compare-agents.js` (same task, model and time limit for
+each agent, hidden tests) and with single benchmark tasks before and after a
+change. Never read transcripts of holdout tasks to improve the agent.
+
+### Round 1 — Verification hint after an edit
+
+**Cause:** After each edit the agent asked for a readback and a check command,
+although its own system prompt says a successful edit needs no readback. It
+also suggested `npm test` when package.json defines no such script. The search
+for a check then hit the `node -e` and `|| true` guards.
+
+**Change:** Suggest only scripts that exist, and ask for one verification: the
+narrowest check, else one run of the changed code, else one readback.
+
+| fast model, before -> after | runs each | calls | seconds | solved |
+| --- | --- | --- | --- | --- |
+| devops-nginx-reverse-proxy | 3 | 8.7 -> 5.0 | 12.3 -> 8.2 | all |
+| refactor-fix-broken-import-paths | 9 | 12.9 -> 13.2 | not comparable | all |
+| 8 benchmark tasks | 24 | 9.7 -> 8.5 | 18.3 -> 17.9 | all |
+
+The mean score stayed the same (97.8 -> 97.5). The nginx score fell from 95 to
+90, because the benchmark caps runs that verify only with a readback. Not
+measured: strong model, benchmark gate.
+
+**Next:** Requests that mention a Dockerfile, a "Python function" or similar
+get no tools at all, so the agent reports success without creating a file.

@@ -4395,17 +4395,31 @@ function _readbackContainsExpectedSnippet(readback, expectedSnippets = []) {
   return expectedSnippets.some((snippet) => normalizedReadback.includes(snippet));
 }
 
-// Verification principle: read back what you wrote.
-// After every edit, confirm the file content matches intent before continuing.
+const EXECUTABLE_CODE_FILE = /\.(?:[cm]?js|jsx|tsx?|py|rb|go|rs|php|java|sh)$/i;
+
+// One verification per edit: the project's own check when there is one, otherwise
+// one run of changed code or one readback of other files. Asking for both costs calls and contradicts the system
+// prompt, which says to trust a successful edit result.
 function _buildPostEditVerifyPrompt(filesModified, commands, relatedTests) {
   const modifiedList =
     [...(filesModified || [])].slice(0, 6).join(", ") ||
     "recently modified files";
   const checks = (commands || []).slice(0, 3);
   const tests = (relatedTests || []).slice(0, 3);
+  let instruction;
+  if (checks.length > 0 || tests.length > 0) {
+    instruction =
+      "When the change is complete, run the narrowest relevant check. The edit result already confirms what was written, so do not re-read the file(s) first.";
+  } else if ([...(filesModified || [])].some((f) => EXECUTABLE_CODE_FILE.test(f))) {
+    instruction =
+      "This project defines no test, lint or build command for this change. When the change is complete, execute the changed code once to confirm it works. The edit result already confirms what was written, so do not re-read the file(s) first.";
+  } else {
+    instruction =
+      "This project defines no test, lint or build command for this change. Read the changed file(s) back once; that is sufficient verification. Do not search for or improvise other checks unless the task asks for one.";
+  }
   const lines = [
     `[SYSTEM] You already changed code in: ${modifiedList}.`,
-    "Verification is mandatory before further exploration — do not read other files. STEP 1: read_file the modified file(s) to confirm the edit was applied correctly. Do not trust memory — verify the actual file content on disk. STEP 2: run the narrowest relevant verification command (lint, test, typecheck).",
+    instruction,
   ];
   if (checks.length > 0) {
     lines.push(`Suggested verification commands: ${checks.join(" | ")}`);
@@ -4414,7 +4428,7 @@ function _buildPostEditVerifyPrompt(filesModified, commands, relatedTests) {
     lines.push(`Likely related tests: ${tests.join(", ")}`);
   }
   lines.push(
-    "If verification passes: report \"Verification passed\" and you may continue. If verification fails: fix the issue before any other work.",
+    "If verification passes, continue with the task or finish. If it fails, fix the issue first.",
   );
   lines.push(
     "MULTI-STEP CHECK: If you created a new file or extracted code into a module, verify that all files that should import/require it have been updated. If the task mentions multiple files, check that each one has been handled.",
@@ -5066,8 +5080,6 @@ async function _transitionPhase(
 
 async function _inferVerificationCommands(filesModified) {
   const commands = [];
-  const modified = [...(filesModified || [])];
-  const lowerFiles = modified.map((f) => String(f).toLowerCase());
   let scripts = {};
 
   try {
@@ -5091,8 +5103,6 @@ async function _inferVerificationCommands(filesModified) {
   }
 
   if (commands.length === 0) {
-    if (fsSync.existsSync(path.join(process.cwd(), "package.json")))
-      commands.push(_commandForScript("test"));
     if (
       fsSync.existsSync(path.join(process.cwd(), "pytest.ini")) ||
       fsSync.existsSync(path.join(process.cwd(), "pyproject.toml"))
@@ -5103,13 +5113,6 @@ async function _inferVerificationCommands(filesModified) {
 
   const targetedTests = await _inferRelevantTests(filesModified);
   commands.unshift(..._inferTargetedTestCommands(targetedTests, scripts));
-
-  const hasTsEdits = lowerFiles.some((f) => /\.(ts|tsx)$/.test(f));
-  const hasJsEdits = lowerFiles.some((f) => /\.(js|jsx|ts|tsx)$/.test(f));
-  if (hasTsEdits && !commands.includes(_commandForScript("typecheck")))
-    commands.push(_commandForScript("typecheck"));
-  if (hasJsEdits && !commands.includes(_commandForScript("lint")))
-    commands.push(_commandForScript("lint"));
 
   return [...new Set(commands)].slice(0, 4);
 }
@@ -15498,6 +15501,7 @@ module.exports = {
   SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   getProjectContextHash,
   _inferVerificationCommands,
+  _buildPostEditVerifyPrompt,
   _extractRequiredVerificationCommands,
   _extractExactRequiredVerificationCommands,
   _inferRelevantTests,
