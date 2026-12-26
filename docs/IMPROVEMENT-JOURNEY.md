@@ -898,3 +898,38 @@ measured: strong model, benchmark gate.
 
 **Next:** Requests that mention a Dockerfile, a "Python function" or similar
 get no tools at all, so the agent reports success without creating a file.
+
+### Round 0 — Baseline, incomplete
+
+67 of 414 runs finished before the Ollama session limit stopped the
+measurement: one run per cell, 8 to 9 open tasks and 3 holdout tasks. All agents
+used the same models on the same machine, nex-code at `b8a74d4` (before round 1).
+Too few runs for a verdict; continue with `--out ~/.cache/nex-compare/baseline`.
+
+| solved, mean seconds, mean calls | nex-code | Claude Code | Codex |
+| --- | --- | --- | --- |
+| open, glm-5.4 | 6/9, 101 s, 17 | 7/8, 135 s, 16 | 7/8, 73 s, 15 |
+| open, deepseek-v4.1-flash:1214 | 7/8, 41 s, 22 | 7/8, 15 s, 8 | 8/8, 38 s, 12 |
+| holdout, both models | 4/6 | 5/6 | 5/6 |
+
+Known flaw: the prompt of `bug-pricing-drift` and its hidden test contradict
+each other for a first invoice with two equal lines. It cost nex-code and
+Claude Code one run each. Report results with and without this task.
+
+### Rounds 2 to 5 — Fixed and unit-tested, NOT measured live
+
+The session limit prevented the before and after runs. Measure these first and
+revert what does not help.
+
+| # | Cause, seen in transcripts | Change |
+| --- | --- | --- |
+| 2 | `refactor-async-await` (glm-5.4) ended after 0 calls with exit 0: "callbacks ... async/await" switched all tools off | Answer without tools only when the working directory has no files |
+| 3 | `node -e` was blocked although the system prompt recommends it; the model wrote and removed helper scripts instead | Allow it locally unless it touches environment variables, .env, .ssh or credentials; still blocked over SSH |
+| 4 | `--resume` was ignored with `--task` | Restore the session; only messages of the new run count as its result |
+| 5 | `feat-rate-limit` (glm-5.4) got no edit tools: "if fewer than ... do not count" was taken for a release workflow with a read-only plan phase. The aborted run exited with 0 | Conditions count only when they are about editing, committing or pushing; a stalled implementation exits with 1 |
+
+**Next:** nex-code needs two to three times as many calls as Claude Code with
+the fast model. In 21 open runs (four of them unfinished), 46 of 143 reads were readbacks after an edit
+(round 1 targets these). Most other reads fetch one small file per call. Also
+open: `tests-duration` with glm-5.4 hit the time limit with 6 calls, nearly all
+of the output was reasoning.
