@@ -2730,17 +2730,21 @@ function _hasAutomationOrPreflightGate(prompt) {
   // Branch-only gates ("Work on main only") are strong automation-style constraints
   // even when the prompt doesn't include an "Automation:" header.
   if (_extractRequiredBranch(text)) return true;
+  // Single words such as "dirty", "backlog" or "at the start" also occur in
+  // ordinary feature requests, so only phrases about the workflow itself count.
   return (
-    /\bAutomation(?:\s+ID)?\b|\bLast run:\b/i.test(text) ||
-    /\b(work from main|at the start|current branch|git status|worktree|dirty|unrelated changes?|pull\/rebase|before changing|before editing)\b/i.test(
+    /^\s*Automation(?:\s+ID)?\s*:|\bLast run:/im.test(text) ||
+    /\b(work from main|at the start of (?:each|every|the) run|unrelated changes?|pull\/rebase)\b/i.test(
       text,
     ) ||
-    // Conditions about editing, committing or pushing. A bare "if ... do not ..."
-    // is a normal feature requirement.
+    /\b(?:inspect|check|run|verify|confirm)\b[^.\n]{0,40}\b(?:git status|worktree|current branch)\b/i.test(
+      text,
+    ) ||
+    /\b(?:worktree|working tree|repo|repository)\b[^.\n]{0,40}\b(?:dirty|clean)\b/i.test(text) ||
     /\b(if|when)\b[\s\S]{0,120}\b(without (editing|committing|pushing)|(stop|abort|do not|don't)\b[^.\n]{0,40}\b(commit|push))\b/i.test(
       text,
     ) ||
-    /\b(backlog|primary backlog|pick (?:at most )?one|at most one|choose (?:one|a task)|priority order|verification is mandatory|stage only|commit and push|push main|push devel)\b/i.test(
+    /\b(primary backlog|(?:from|based on) the backlog|verification is mandatory|stage only|commit and push|push main|push devel)\b/i.test(
       text,
     )
   );

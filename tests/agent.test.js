@@ -8117,12 +8117,28 @@ describe("agent.js", () => {
         "Add a limit: a request is allowed if fewer than 3 happened in the window. Rejected requests do not count.",
         "If the list is empty, do not render the header.",
         "When the timer expires, stop the animation.",
+        "Insert a header at the start of the file.",
+        "Mark the form dirty when a field changes.",
+        "Allow at most one retry per request.",
+        "Return tasks in priority order.",
+        "Let the user choose one of three themes.",
+        "Run the validation before changing the balance.",
+        "Show the current branch in the status bar.",
+        "Add a backlog column to the kanban board.",
+        "Refactor the worktree parser.",
+        "Automation settings page: add a toggle.",
       ])
         expect(_hasAutomationOrPreflightGate(prompt)).toBe(false);
       for (const prompt of [
         "If verification fails, do not commit anything.",
         "If the tree has other changes, stop without editing.",
         "When tests fail, abort and don't push.",
+        "Automation: nightly docs check",
+        "Work from main only.",
+        "Check git status before you edit anything.",
+        "If the worktree is dirty, stop.",
+        "Pick at most one item from the primary backlog.",
+        "Fix the parser, then commit and push.",
       ])
         expect(_hasAutomationOrPreflightGate(prompt)).toBe(true);
     });
