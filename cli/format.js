@@ -187,34 +187,33 @@ function stripAnsiControlSequences(text) {
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
 }
 
+// Glyphs that only the tool UI prints. Markdown bullets and ">" are excluded.
+const UI_GLYPH = /^[│┃┆┊↩✓✗✖⚠◆●◉◎⏺◌✦▣⎿]+\s*/;
+
 function _isInternalOutputLine(line) {
   const trimmed = line.trim();
   if (!trimmed) return false;
 
-  const normalized = trimmed
-    .replace(/^[│┃┆┊>↩✓✗⚠◆●◉◎⏺◌✦▣•\-\s]+/, "")
-    .trim();
+  // Status messages that are never part of an answer
+  if (/^\[(?:context|auto|pre-flight|pre-stop|debug|system)\b/i.test(trimmed))
+    return true;
+  if (/\b(?:auto-abort|Ctrl\+C to abort|Headless early exit)\b/i.test(trimmed))
+    return true;
 
-  if (
-    /^(INSPECT|SHAPE|EXECUTE|EXPLORE|VERIFY|OPERATE|SHIP|SYNC|COMMIT|RUN|CAPTURE|INTERACT)\b/i.test(
-      normalized,
-    )
-  )
+  // Everything else also occurs in ordinary prose ("Run `npm test`", "Step 1:
+  // ..."), so drop it only when it carries a UI glyph or a spinner ellipsis.
+  if (/^(?:Thinking|Analyzing|Planning|Implementing|Verifying|Working)(?:\.{3}|…)$/i.test(trimmed))
     return true;
-  if (/^Step\s+\d+\b/i.test(normalized)) return true;
-  if (/^(Read|Write|Edit|Patch|Bash|Grep|Search|Glob|WebFetch|WebSearch|TaskList|Agent|AskUser)\b.*\s→\s/i.test(normalized))
-    return true;
-  if (/^(Reading|Writing|Editing|Patching|Running|Searching|Listing|Fetching|Delegating|Switching)\b/i.test(normalized))
-    return true;
-  if (/^\[(?:context|auto|pre-flight|pre-stop|debug|system)\b/i.test(normalized))
-    return true;
-  if (/\b(?:auto-abort|Ctrl\+C to abort|Headless early exit|Phase transition|tool budget|model metadata|orchestration log)\b/i.test(normalized))
-    return true;
-  if (/^(?:Thinking|Analyzing|Planning|Implementing|Verifying|Working)(?:[.\s]|$)/i.test(normalized))
-    return true;
-  if (/^(?:Model|Provider|Tokens|Cost|Usage):\s/i.test(normalized))
-    return true;
-  return false;
+  if (!UI_GLYPH.test(trimmed)) return false;
+  const text = trimmed.replace(UI_GLYPH, "");
+
+  return (
+    /^(INSPECT|SHAPE|EXECUTE|EXPLORE|VERIFY|OPERATE|SHIP|SYNC|COMMIT|RUN|CAPTURE|INTERACT)\b/.test(text) ||
+    /^Step\s+\d+$/i.test(text) ||
+    /^(Read|Write|Edit|Patch|Bash|Grep|Search|Glob|WebFetch|WebSearch|TaskList|Agent|AskUser)\b.*\s→\s/i.test(text) ||
+    /^(Reading|Writing|Editing|Patching|Running|Searching|Listing|Fetching|Delegating|Switching)\b.*(?:\.{3}|…)$/i.test(text) ||
+    /\b(?:Phase transition|tool budget|model metadata|orchestration log)\b/i.test(text)
+  );
 }
 
 function sanitizeFinalAnswer(text) {

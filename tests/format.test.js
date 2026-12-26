@@ -1015,4 +1015,17 @@ describe("sanitizeFinalAnswer()", () => {
     expect(out).toContain("SELECT 'INSPECT should stay inside code' AS label;");
     expect(out).toContain("Use it as-is.");
   });
+
+  it("keeps ordinary answer lines that start with an action word", () => {
+    const answer = [
+      "Next steps:",
+      "- Run `npm test` to confirm.",
+      "- Verify the config with `nginx -t`.",
+      "- Commit the change.",
+      "- Model: added a `volume` field",
+      "Step 1: open the file",
+      "Running the suite showed 12 passing tests.",
+    ].join("\n");
+    expect(sanitizeFinalAnswer(answer)).toBe(answer);
+  });
 });
