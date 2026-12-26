@@ -85,19 +85,49 @@ function _statesVerificationGap(text) {
   );
 }
 
+const EDIT_VERBS =
+  "added|changed|fixed|updated|replaced|corrected|created|removed|renamed|implemented|refactored|extracted|moved|rewrote|rewritten|wrote|modified|switched";
+
+/** True when the answer itself reports edits made in this run. */
+function _describesOwnEdits(text) {
+  // "Nothing was changed" is not an edit report
+  text = text.replace(/[^.\n;]*\b(?:no|nothing|not|without)\b[^.\n;]*/gi, "");
+  return (
+    new RegExp(
+      `(?:^|[.!?:;—]\\s+|\\bI(?:'ve| have)?\\s+)[-*\\s]*(?:${EDIT_VERBS})\\b`,
+      "im",
+    ).test(text) ||
+    new RegExp(
+      `\\b(?:is|are|was|were|has been|have been)\\s+(?:now\\s+)?(?:${EDIT_VERBS})\\b`,
+      "i",
+    ).test(text) ||
+    /\bchanging\b[^.\n]{1,80}\bto\b/i.test(text) ||
+    /^\s*\|[^\n]*\bbefore\b[^\n]*\bafter\b[^\n]*\|/im.test(text)
+  );
+}
+
+/**
+ * Detect an answer that credits this run's edits to someone else. Words such
+ * as "existing" or "already" also describe surrounding code, so an answer that
+ * reports its own edits is accepted: rejecting it discards a correct summary.
+ */
 function _claimsEditedWorkWasPreexisting(text) {
   if (!text || typeof text !== "string") return false;
   const sample = text.slice(-1800);
   if (/\bnot\s+already\b/i.test(sample)) return false;
-  if (/\bprevious\s+session\b|\bprior\s+session\b/i.test(sample)) return true;
+  if (
+    /\b(?:added|made|done|implemented|applied|completed|fixed|changed|present|exist(?:s|ed)?)\b[^.\n]{0,60}\b(?:previous|prior|earlier)\s+session\b/i.test(
+      sample,
+    )
+  )
+    return true;
+  // Check the whole answer: the edits may be listed before the sample starts
+  if (_describesOwnEdits(text)) return false;
   return (
-    /\b(already|previously|prior|pre-existing)\b.{0,100}\bin\s+place\b/i.test(
+    /\b(?:already|previously|pre-existing)\b[^.\n]{0,100}\b(?:in\s+place|present|there|exists|existed|added|implemented|complete|completed|done|working)\b/i.test(
       sample,
     ) ||
-    /\b(already|previously|prior|existing|pre-existing)\b.{0,100}\b(present|there|exists|existed|added|implemented|complete|completed|done|working)\b/i.test(
-      sample,
-    ) ||
-    /\b(present|there|exists|existed|added|implemented|complete|completed|done|working)\b.{0,100}\b(already|previously|prior|existing|pre-existing)\b/i.test(
+    /\b(?:present|there|exists|existed|added|implemented|complete|completed|done|working)\b[^.\n]{0,100}\b(?:already|previously|pre-existing)\b/i.test(
       sample,
     )
   );
@@ -113,7 +143,9 @@ function _claimsUnableToEditAfterEdits(text) {
     /\btool-?call budget\b.{0,120}\b(?:exhausted|reached|used up)\b/i.test(
       sample,
     ) ||
-    /\bapply this (?:edit|change|patch)\b/i.test(sample)
+    /\b(?:you|please|manually)\b[^.\n]{0,60}\bapply this (?:edit|change|patch)\b|\bapply this (?:edit|change|patch)\b[^.\n]{0,40}\b(?:manually|yourself)\b/i.test(
+      sample,
+    )
   );
 }
 
@@ -15527,6 +15559,8 @@ module.exports = {
   _buildSymbolHintBlock,
   _detectResponseLanguage,
   _isSimpleDirectAnswerPrompt,
+  _claimsEditedWorkWasPreexisting,
+  _claimsUnableToEditAfterEdits,
   _claimsVerificationOrCompletion,
   _statesVerificationGap,
   _shouldAutoOrchestrate,

@@ -344,6 +344,8 @@ const {
   _inferSymbolTargets,
   _extractExactVerificationOnlyCommand,
   _extractRequiredVerificationCommands,
+  _claimsEditedWorkWasPreexisting,
+  _claimsUnableToEditAfterEdits,
   _extractExactRequiredVerificationCommands,
   _buildSymbolHintBlock,
   _claimsVerificationOrCompletion,
@@ -6864,6 +6866,33 @@ describe("agent.js", () => {
       const prompt = _buildPostEditVerifyPrompt(new Set(["conf/app.conf"]), [], []);
       expect(prompt).toMatch(/read the changed file\(s\) back once/i);
       expect(prompt).not.toMatch(/run the narrowest/i);
+    });
+  });
+
+  describe("final answers that deny this run's edits", () => {
+    it.each([
+      "The remaining kcal field is already present and was added in a previous session.",
+      "The status line already exists.",
+      "No changes were needed; the check was already implemented.",
+      "Nothing was changed because the option is already in place.",
+      "The handler was fixed in an earlier session.",
+    ])("rejects: %s", (text) => {
+      expect(_claimsEditedWorkWasPreexisting(text)).toBe(true);
+    });
+
+    it.each([
+      "**Verification passed**\n\n| File | Before | After |\n|---|---|---|\n| `math.js:2` | `a - b` | `a + b` |\n\nThe existing test already encoded the correct contract, so no test code was added.",
+      "Created `nginx/app.conf`, modeled on the existing `nginx/example.conf` that was already there.",
+      "I added a volume field. The existing tests are complete and working.",
+      "The operator was corrected in `add()`. The test already existed.",
+      "Restored messages now load from the previous session after a restart.",
+    ])("accepts: %s", (text) => {
+      expect(_claimsEditedWorkWasPreexisting(text)).toBe(false);
+    });
+
+    it("only rejects patch instructions that hand the edit to the user", () => {
+      expect(_claimsUnableToEditAfterEdits("Please apply this patch.")).toBe(true);
+      expect(_claimsUnableToEditAfterEdits("Reload nginx to apply this change.")).toBe(false);
     });
   });
 
