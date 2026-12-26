@@ -265,12 +265,13 @@ const x = 5;`;
   });
 
   describe("cli/tools.js enrichBashError", () => {
-    test("command not found should suggest installation", () => {
+    test("command not found reports the tool without asking to install it", () => {
       const error = "command not found: python3";
       const enriched = enrichBashError(error, "python3 script.py");
       expect(enriched).toContain("HINT");
       expect(enriched).toMatch(/not installed|may not be installed/);
-      expect(enriched).toMatch(/brew install|apt install|package manager/);
+      expect(enriched).toMatch(/do not install system software/i);
+      expect(enriched).not.toMatch(/brew install|apt install/);
     });
 
     test("npm command not found should suggest Node.js check", () => {

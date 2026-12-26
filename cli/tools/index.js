@@ -501,6 +501,10 @@ function formatFailedOutput(err) {
   return clipMiddle(stdout || stderr || String(err.message || ""), 8000);
 }
 
+// The machine belongs to the user, so a missing program is reported, not installed
+const MISSING_TOOL_ADVICE =
+  "Do not install system software or use sudo unless the task asks for it. Use an equivalent that is available, or finish the task and tell the user what is missing.";
+
 /**
  * Enrich bash error output with actionable hints.
  * @param {string} errorOutput - Raw stderr/stdout from bash
@@ -516,15 +520,15 @@ function enrichBashError(errorOutput, command) {
     const cmd = cmdMatch ? cmdMatch[1] : "";
     if (/^(npx|npm|node|yarn|pnpm|bun)$/.test(cmd)) {
       hints.push(
-        "HINT: Node.js/npm may not be in PATH. Check your Node.js installation.",
+        `HINT: Node.js/npm may not be in PATH. ${MISSING_TOOL_ADVICE}`,
       );
     } else if (/^(python|python3|pip|pip3)$/.test(cmd)) {
       hints.push(
-        "HINT: Python may not be installed. Try: brew install python3 (macOS) or apt install python3 (Linux)",
+        `HINT: ${cmd} is not in PATH; Python may not be installed. ${MISSING_TOOL_ADVICE}`,
       );
     } else {
       hints.push(
-        `HINT: "${cmd}" is not installed. Try installing it with your package manager.`,
+        `HINT: "${cmd}" is not installed. ${MISSING_TOOL_ADVICE}`,
       );
     }
   }

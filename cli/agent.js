@@ -4690,8 +4690,28 @@ function _normalizeVerificationCommand(command) {
   return String(command || "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function _buildRequiredVerificationFailureReport(command, verificationResult) {
+/** Exit code 127: the program does not exist, so no code edit can help. */
+function _isMissingProgramResult(result) {
+  return /(?:^|\n)EXIT 127\b/.test(String(result || "").slice(0, 400));
+}
+
+function _buildRequiredVerificationFailureReport(
+  command,
+  verificationResult,
+  modelAnswer = "",
+) {
   const output = String(verificationResult?.content || "").trim();
+  if (_isMissingProgramResult(output)) {
+    const program = command.split(/\s+/)[0];
+    return (
+      `Verification failed: ${command}\n\n` +
+      `\`${program}\` is not available on this machine (exit code 127), so the required check could not run. ` +
+      `The edits are in place. Install \`${program}\` or add it to PATH, then run \`${command}\`. ` +
+      // Headless mode derives its non-zero exit code from this sentence
+      "Stopping without reporting success." +
+      (modelAnswer.trim() ? `\n\n${modelAnswer.trim()}` : "")
+    );
+  }
   const firstLine = output.split("\n")[0] || "";
   const exitMatch = firstLine.match(/^EXIT\s+([^\s]+)/i);
   const exitCode = exitMatch ? exitMatch[1] : "unknown";
@@ -9827,6 +9847,7 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
 
             if (!verificationResult.success) {
               if (
+                !_isMissingProgramResult(verificationResult.content) &&
                 requiredVerificationRepairCycles <
                   REQUIRED_VERIFICATION_REPAIR_LIMIT &&
                 i < iterLimit - 1
@@ -9852,6 +9873,7 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
               const failureReport = _buildRequiredVerificationFailureReport(
                 missingRequiredCommand,
                 verificationResult,
+                content || streamedText || "",
               );
               const failedAssistantMsg = {
                 role: "assistant",
@@ -13249,6 +13271,7 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
           );
           if (
             isRequiredVerification &&
+            !_isMissingProgramResult(res) &&
             !requiredVerificationRepairQueued &&
             requiredVerificationRepairCycles <
               REQUIRED_VERIFICATION_REPAIR_LIMIT &&

@@ -4019,6 +4019,34 @@ describe("agent.js", () => {
       expect(finalText).not.toContain("Verification: node test-calc.js (passed)");
     });
 
+    it("does not start repair cycles when the required program is missing", async () => {
+      getAutoConfirm.mockReturnValue(true);
+      mockStream("editing", [
+        {
+          function: { name: "edit_file", arguments: { path: "math.js" } },
+          id: "edit-1",
+        },
+      ]);
+      executeTool.mockResolvedValueOnce("OK");
+      mockStream("Changed math.js: the operator is now a plus.");
+      executeTool.mockResolvedValueOnce(
+        "EXIT 127\n/bin/sh: npm: command not found",
+      );
+
+      await processInput("npm test fails. Fix the bug in math.js", null, {
+        autoConfirm: true,
+        silent: true,
+        maxIterations: 8,
+      });
+
+      const texts = getConversationMessages().map((m) => String(m.content));
+      expect(texts.some((t) => t.includes("Repair cycle"))).toBe(false);
+      expect(texts.at(-1)).toContain("Verification failed: npm test");
+      expect(texts.at(-1)).toContain("`npm` is not available");
+      expect(texts.at(-1)).toContain("Stopping without reporting success");
+      expect(texts.at(-1)).toContain("the operator is now a plus");
+    });
+
     it("loops back when controller-run required verification fails", async () => {
       getAutoConfirm.mockReturnValue(true);
       mockStream("editing", [
