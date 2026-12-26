@@ -368,7 +368,7 @@ function looksLikeFailedHeadlessConclusion(text) {
   return (
     /stopping without reporting success/i.test(sample) ||
     /^verification incomplete\./i.test(sample) ||
-    /^implementation incomplete\./i.test(sample)
+    /^implementation (?:incomplete|stalled before edits)\./i.test(sample)
   );
 }
 

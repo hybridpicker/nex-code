@@ -446,6 +446,24 @@ describe("headless mode (bin/nex-code.js)", () => {
       );
     });
 
+    it("fails when the implementation stalled before any edit", () => {
+      const r = runCli(["--auto", "--json", "--task", "Explain the plan."], {
+        expectError: true,
+        env: {
+          NEX_NO_DOTENV: "1",
+          NEX_MOCK_PROVIDER: "1",
+          NEX_MOCK_FINAL_TEXT:
+            "Implementation stalled before edits.\n\nNo files were changed.",
+          HEADLESS_MODEL: "mock:mock-model",
+          NEX_NO_FLATRATE: "1",
+          OLLAMA_API_KEY: "",
+        },
+      });
+      expect(r.exitCode).toBe(1);
+      const last = JSON.parse(r.stdoutStripped.trim().split("\n").pop());
+      expect(last).toMatchObject({ type: "error", success: false });
+    });
+
     it("emits an error instead of done when the final response explicitly refuses success", () => {
       const r = runCli(
         ["--auto", "--json", "--task", "Run npm run lint before finishing."],

@@ -1087,6 +1087,8 @@ class MockProvider extends BaseProvider {
     if (process.env.NEX_MOCK_NULL_RESPONSE === "1") return null;
     if (process.env.NEX_MOCK_EXIT_ZERO_NO_TERMINAL === "1") process.exit(0);
     if (process.env.NEX_MOCK_THINKING_NO_CONTENT === "1") return null;
+    if (process.env.NEX_MOCK_FINAL_TEXT)
+      return { content: process.env.NEX_MOCK_FINAL_TEXT, tool_calls: [] };
     if (process.env.NEX_MOCK_INCOMPLETE_VERIFY_RESPONSE === "1") {
       return {
         content:
@@ -1122,6 +1124,8 @@ class MockProvider extends BaseProvider {
   async stream(messages, _tools, options = {}) {
     if (process.env.NEX_MOCK_NULL_RESPONSE === "1") return null;
     if (process.env.NEX_MOCK_EXIT_ZERO_NO_TERMINAL === "1") process.exit(0);
+    if (process.env.NEX_MOCK_FINAL_TEXT)
+      return { content: process.env.NEX_MOCK_FINAL_TEXT, tool_calls: [] };
     if (process.env.NEX_MOCK_INCOMPLETE_VERIFY_RESPONSE === "1") {
       const onToken =
         typeof options.onToken === "function" ? options.onToken : () => {};
