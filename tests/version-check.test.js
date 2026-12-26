@@ -3,14 +3,21 @@
  */
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
-const { checkForNewVersion } = require("../cli/version-check");
 
 // Mock axios
 jest.mock("axios");
 
+// The module resolves .nex from the working directory when it loads. Use a
+// temporary one, or the cleanup below deletes the real .nex of the project.
+const WORK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "nex-version-check-"));
+const cwdSpy = jest.spyOn(process, "cwd").mockReturnValue(WORK_DIR);
+const { checkForNewVersion } = require("../cli/version-check");
+cwdSpy.mockRestore();
+
 describe("version-check", () => {
-  const CONFIG_DIR = path.join(process.cwd(), ".nex");
+  const CONFIG_DIR = path.join(WORK_DIR, ".nex");
   const VERSION_CHECK_FILE = path.join(CONFIG_DIR, "last-version-check");
 
   beforeEach(() => {
@@ -29,6 +36,8 @@ describe("version-check", () => {
       fs.rmSync(CONFIG_DIR, { recursive: true });
     }
   });
+
+  afterAll(() => fs.rmSync(WORK_DIR, { recursive: true, force: true }));
 
   test("should return hasNewVersion: false when check is too recent", async () => {
     // Create a recent check timestamp (1 hour ago)
