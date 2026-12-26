@@ -5,10 +5,9 @@ const os = require("os");
 const path = require("path");
 
 const {
-  collectConfiguredOllamaModels,
   evaluateGateRegression,
   findPassingHistoryRun,
-  findUnavailableOllamaModels,
+  findUnusableResults,
   findPreviousComparableRun,
   getBaselineContext,
   loadGateEnvironment,
@@ -69,27 +68,10 @@ describe("benchmark-gate helpers", () => {
     ).toBe(false);
   });
 
-  it("collects configured Ollama models from defaults and routing", () => {
-    expect(
-      collectConfiguredOllamaModels({
-        routing: {
-          agentic: "ministral-3:14b",
-          phases: {
-            plan: "ollama:qwen3-coder:480b",
-          },
-        },
-        env: {
-          DEFAULT_PROVIDER: "ollama",
-          DEFAULT_MODEL: "deepseek-v4-flash:cloud",
-          NEX_ROUTE_CODING: "qwen3-coder-next",
-        },
-      }),
-    ).toEqual([
-      "deepseek-v4-flash:cloud",
-      "ministral-3:14b",
-      "qwen3-coder-next",
-      "qwen3-coder:480b",
-    ]);
+  it("rejects runs that say nothing about quality", () => {
+    expect(findUnusableResults({ validCount: 0, avgElapsed: 0 })).toContain("no task");
+    expect(findUnusableResults({ validCount: 7, avgElapsed: 400 })).toContain("too fast");
+    expect(findUnusableResults({ validCount: 7, avgElapsed: 60000 })).toBeNull();
   });
 
   it("loads global gate env with override semantics", () => {
@@ -118,33 +100,6 @@ describe("benchmark-gate helpers", () => {
 
     expect(loadGateEnvironment({ homeDir: __dirname, env })).toBe(false);
     expect(env.DEFAULT_MODEL).toBe("stale-model");
-  });
-
-  it("treats untagged Ollama model names as matching loaded tags", () => {
-    expect(
-      findUnavailableOllamaModels(
-        ["qwen3-coder", "deepseek-v4-flash:cloud", "missing:latest"],
-        ["qwen3-coder:480b", "deepseek-v4-flash:cloud"],
-      ),
-    ).toEqual(["missing:latest"]);
-  });
-
-  it("treats bare model names as available when their cloud alias is loaded", () => {
-    expect(
-      findUnavailableOllamaModels(
-        ["devstral-small-2:24b", "kimi-k2.6", "gone-model:1b"],
-        ["devstral-small-2:24b-cloud", "kimi-k2.6:cloud"],
-      ),
-    ).toEqual(["gone-model:1b"]);
-  });
-
-  it("treats cloud-suffixed names as available when the bare model is loaded", () => {
-    expect(
-      findUnavailableOllamaModels(
-        ["devstral-small-2:24b-cloud"],
-        ["devstral-small-2:24b"],
-      ),
-    ).toEqual([]);
   });
 
   it("fails when timeout rate regresses sharply even if score is stable", () => {

@@ -2,9 +2,9 @@
 /**
  * scripts/benchmark-gate.js — Pre-push quality & speed gate
  *
- * Runs a fast smoke-test subset (7 tasks, one per category) and compares
- * against the stored baseline. Blocks push if quality drops >5 points
- * or average speed regresses >40%.
+ * Runs a fast smoke-test subset (7 tasks, one per category) on the newest
+ * suitable Ollama Cloud models and compares each with its own baseline.
+ * Blocks push if quality drops >5 points or average speed regresses >40%.
  *
  * Usage:
  *   node scripts/benchmark-gate.js [--update-baseline] [--model <id>] [--full]
@@ -12,7 +12,9 @@
  * Exit codes:
  *   0 = pass (score and speed within tolerance)
  *   1 = regression detected
- *   2 = no baseline yet (first run saves baseline automatically)
+ *   3 = not measured (no model reachable, or no usable results)
+ *
+ * The first usable run of a model becomes its baseline and passes.
  */
 
 "use strict";
@@ -30,49 +32,11 @@ const {
 } = require("./benchmark-shared");
 
 const { runTask } = require("./benchmark-reallife");
+const {
+  findLatestModels,
+  findWorkingEndpoint,
+} = require("./benchmark-latest-models");
 
-// Returns local Ollama model names when the daemon is reachable.
-async function getOllamaModelNames() {
-  try {
-    const http = require("http");
-    return await new Promise((resolve) => {
-      const req = http.get(
-        "http://localhost:11434/api/tags",
-        { timeout: 3000 },
-        (res) => {
-          let data = "";
-          res.on("data", (c) => (data += c));
-          res.on("end", () => {
-            try {
-              const json = JSON.parse(data);
-              resolve(
-                Array.isArray(json.models)
-                  ? json.models
-                      .map((entry) => entry?.name || entry?.model)
-                      .filter(Boolean)
-                  : [],
-              );
-            } catch {
-              resolve([]);
-            }
-          });
-        },
-      );
-      req.on("error", () => resolve([]));
-      req.on("timeout", () => {
-        req.destroy();
-        resolve([]);
-      });
-    });
-  } catch {
-    return [];
-  }
-}
-
-// Returns true if Ollama is reachable and has at least one model loaded.
-async function ollamaHasModels() {
-  return (await getOllamaModelNames()).length > 0;
-}
 const {
   HARNESS_VERSION,
   TASKS,
@@ -80,7 +44,6 @@ const {
 } = require("./benchmark-reallife-tasks");
 const CACHE_DIR = path.join(__dirname, "..", ".nex", "gate-cache");
 const NEX_CODE = path.join(__dirname, "..", "dist", "nex-code.js");
-const ROUTING_PATH = path.join(os.homedir(), ".nex-code", "model-routing.json");
 const GATE_HISTORY_FILENAME_PREFIX = "benchmark-gate-history";
 
 // Parallelism: run this many tasks simultaneously
@@ -101,7 +64,12 @@ const SMOKE_TASK_IDS = [
 
 // Thresholds
 const SCORE_DROP_THRESHOLD = 5; // block if score drops more than 5 points
+const MIN_BASELINE_SCORE = 60; // a worse first run is not a usable reference
 const SPEED_REGRESSION_FACTOR = 1.4; // block if avg time increases >40%
+
+const EXIT_PASS = 0;
+const EXIT_REGRESSION = 1;
+const EXIT_NOT_MEASURED = 3;
 
 // --- Helpers ----------------------------------------------------------
 
@@ -129,8 +97,8 @@ function shouldUseGateCache({ sha, updateBaseline, workingTreeClean }) {
   return Boolean(sha && !updateBaseline && workingTreeClean);
 }
 
-function getCachePath(sha) {
-  return path.join(CACHE_DIR, `${sha}.json`);
+function getCachePath(sha, baselineKey) {
+  return path.join(CACHE_DIR, `${sha}-${baselineKey}.json`);
 }
 
 // Short hash of the baseline file — used to detect baseline changes in cache
@@ -198,8 +166,8 @@ function appendGateHistory(historyPath, entry) {
   );
 }
 
-function loadCache(sha) {
-  const p = getCachePath(sha);
+function loadCache(sha, baselineKey) {
+  const p = getCachePath(sha, baselineKey);
   if (!fs.existsSync(p)) return null;
   try {
     return JSON.parse(fs.readFileSync(p, "utf8"));
@@ -208,9 +176,9 @@ function loadCache(sha) {
   }
 }
 
-function saveCache(sha, data) {
+function saveCache(sha, baselineKey, data) {
   if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
-  fs.writeFileSync(getCachePath(sha), JSON.stringify(data, null, 2));
+  fs.writeFileSync(getCachePath(sha, baselineKey), JSON.stringify(data, null, 2));
 }
 
 function cleanOldCache() {
@@ -228,15 +196,6 @@ function cleanOldCache() {
   }
 }
 
-function loadRouting() {
-  if (!fs.existsSync(ROUTING_PATH)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(ROUTING_PATH, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 function loadGateEnvironment({
   homeDir = os.homedir(),
   env = process.env,
@@ -251,82 +210,6 @@ function loadGateEnvironment({
     env[key] = value;
   }
   return true;
-}
-
-function normalizeOllamaModelName(model) {
-  if (typeof model !== "string") return null;
-  const trimmed = model.trim();
-  if (!trimmed) return null;
-  return trimmed.startsWith("ollama:")
-    ? trimmed.slice("ollama:".length)
-    : trimmed;
-}
-
-function collectConfiguredOllamaModels({
-  model,
-  routing,
-  env = process.env,
-} = {}) {
-  const candidates = new Set();
-  const add = (value) => {
-    const normalized = normalizeOllamaModelName(value);
-    if (normalized) candidates.add(normalized);
-  };
-
-  if (model) {
-    add(model);
-    return [...candidates];
-  }
-
-  if ((env.DEFAULT_PROVIDER || "ollama").toLowerCase() !== "ollama") {
-    return [];
-  }
-
-  add(env.DEFAULT_MODEL);
-  for (const key of [
-    "NEX_FAST_MODEL",
-    "NEX_STANDARD_MODEL",
-    "NEX_HEAVY_MODEL",
-    "NEX_LARGE_REPO_MODEL",
-    "NEX_ROUTE_AGENTIC",
-    "NEX_ROUTE_CODING",
-    "NEX_ROUTE_DATA",
-    "NEX_ROUTE_FRONTEND",
-    "NEX_ROUTE_SYSADMIN",
-  ]) {
-    add(env[key]);
-  }
-
-  for (const value of Object.values(routing || {})) {
-    if (typeof value === "string") add(value);
-  }
-  for (const value of Object.values(routing?.phases || {})) {
-    if (typeof value === "string") add(value);
-  }
-
-  return [...candidates].sort((a, b) => a.localeCompare(b));
-}
-
-function findUnavailableOllamaModels(configuredModels, loadedModels) {
-  const loaded = new Set(loadedModels);
-  return configuredModels.filter((model) => {
-    if (loaded.has(model)) return false;
-    // Cloud-hosted models appear in `ollama list` with a "-cloud" suffix
-    // (or ":cloud" tag), but the API accepts the bare name. Treat the bare
-    // name as available when its cloud alias is loaded, and vice versa.
-    if (loaded.has(`${model}-cloud`) || loaded.has(`${model}:cloud`)) {
-      return false;
-    }
-    if (model.endsWith("-cloud") && loaded.has(model.slice(0, -6))) {
-      return false;
-    }
-    if (!model.includes(":")) {
-      return !loadedModels.some((loadedModel) =>
-        loadedModel.startsWith(`${model}:`),
-      );
-    }
-    return true;
-  });
 }
 
 // Compact string of top-level category->model assignments for comparison
@@ -635,64 +518,81 @@ async function runParallel(tasks, model, concurrency) {
 
 // --- Main -------------------------------------------------------------
 
+function notMeasured(reason, details = []) {
+  console.error(`\n  \x1b[31m\u2718 Gate: NOT MEASURED \u2014 ${reason}\x1b[0m`);
+  for (const detail of details) console.error(`    ${detail}`);
+  console.error();
+  return EXIT_NOT_MEASURED;
+}
+
+/** Why a run says nothing about quality, or null when its scores are real. */
+function findUnusableResults(current) {
+  if (current.validCount === 0) return "no task produced a valid result";
+  // Instant finishes mean the model never ran.
+  if (current.avgElapsed < 2000) {
+    return `tasks finished too fast (avg ${(current.avgElapsed / 1000).toFixed(2)}s), the model did not run`;
+  }
+  return null;
+}
+
 async function main() {
   loadGateEnvironment();
 
   const args = process.argv.slice(2);
-  const updateBaseline = args.includes("--update-baseline");
-  const fullRun = args.includes("--full");
+  const options = {
+    updateBaseline: args.includes("--update-baseline"),
+    fullRun: args.includes("--full"),
+  };
   const modelIdx = args.indexOf("--model");
-  const model = modelIdx !== -1 ? args[modelIdx + 1] : null;
 
-  // Check dist exists
   if (!fs.existsSync(NEX_CODE)) {
     console.error(
       "\n  ERROR: dist/nex-code.js not found. Run: npm run build\n",
     );
-    process.exit(1);
+    return EXIT_NOT_MEASURED;
   }
 
-  const currentRouting = loadRouting();
-  const loadedOllamaModels = await getOllamaModelNames();
-
-  // Pre-flight: skip gate if the configured Ollama path is unavailable. This
-  // avoids false regressions from instant-fail or hung provider runs.
-  if (!updateBaseline && loadedOllamaModels.length === 0) {
-    console.log(
-      "\n  \x1b[33m⚠ Gate skipped: Ollama has no models loaded.\x1b[0m",
-    );
-    console.log("  Start Ollama and pull a model to enable quality checks.\n");
-    process.exit(0);
+  let picks;
+  if (modelIdx !== -1) {
+    const requested = String(args[modelIdx + 1] || "").replace(/^ollama:/, "");
+    if (!requested) return notMeasured("--model needs a model name");
+    picks = [{ role: "requested", model: requested }];
+  } else {
+    try {
+      picks = await findLatestModels();
+    } catch (err) {
+      return notMeasured("cannot read the Ollama Cloud catalog", [err.message]);
+    }
+    if (picks.length === 0) {
+      return notMeasured("no suitable model in the Ollama Cloud catalog");
+    }
   }
 
-  const configuredOllamaModels = collectConfiguredOllamaModels({
-    model,
-    routing: currentRouting,
-    env: process.env,
-  });
-  const unavailableOllamaModels = findUnavailableOllamaModels(
-    configuredOllamaModels,
-    loadedOllamaModels,
+  const { baseUrl, errors } = await findWorkingEndpoint(picks[0].model);
+  if (!baseUrl) {
+    return notMeasured(`${picks[0].model} does not answer`, [
+      ...errors,
+      "Set a valid OLLAMA_API_KEY, or start the Ollama app and run: ollama signin",
+    ]);
+  }
+  process.env.NEX_OLLAMA_URL = baseUrl;
+
+  console.log(
+    `\n  Models: ${picks.map((p) => `${p.model} (${p.role})`).join(", ")} via ${baseUrl}`,
   );
-  if (!updateBaseline && unavailableOllamaModels.length > 0) {
-    console.log(
-      "\n  \x1b[33m⚠ Gate skipped: configured Ollama model is not loaded.\x1b[0m",
-    );
-    console.log(
-      `  Missing: ${unavailableOllamaModels.slice(0, 5).join(", ")}${unavailableOllamaModels.length > 5 ? ", ..." : ""}`,
-    );
-    console.log(`  Loaded:  ${loadedOllamaModels.join(", ")}`);
-    console.log(
-      "  Pull the missing model or update ~/.nex-code/model-routing.json before measuring quality.\n",
-    );
-    process.exit(0);
+  const codes = [];
+  for (const { model } of picks) {
+    codes.push(await runGateForModel(model, options));
   }
+  if (codes.includes(EXIT_REGRESSION)) return EXIT_REGRESSION;
+  return Math.max(...codes);
+}
 
+async function runGateForModel(model, { updateBaseline, fullRun }) {
   const sha = getCurrentCommit();
   const workingTreeClean = isWorkingTreeClean();
 
-  // Load model routing and warn if it differs from the baseline snapshot
-  const currentRoutingSig = routingSignature(currentRouting);
+  const currentRoutingSig = routingSignature({ model });
   const requestedHarnessVersion = HARNESS_VERSION || DEFAULT_HARNESS_VERSION;
   const { baselineKey, baselinePath, harnessVersion } = getBaselineContext({
     homeDir: os.homedir(),
@@ -707,7 +607,7 @@ async function main() {
 
   // Check cache for current commit — only valid if baseline hasn't changed since caching
   if (shouldUseGateCache({ sha, updateBaseline, workingTreeClean })) {
-    const cached = loadCache(sha);
+    const cached = loadCache(sha, baselineKey);
     if (cached && cached.pass && cached.baselineKey === baselineKey) {
       if (cached.baselineHash && cached.baselineHash !== currentBaselineHash) {
         console.log(
@@ -718,7 +618,7 @@ async function main() {
         console.log(
           `  Score: ${cached.finalScore}/100, Avg: ${(cached.avgElapsed / 1000).toFixed(1)}s\n`,
         );
-        process.exit(0);
+        return EXIT_PASS;
       }
     }
   } else if (sha && !updateBaseline && !workingTreeClean) {
@@ -743,7 +643,7 @@ async function main() {
       console.log(
         `  Score: ${historyPass.finalScore}/100, Avg: ${(historyPass.avgElapsed / 1000).toFixed(1)}s\n`,
       );
-      process.exit(0);
+      return EXIT_PASS;
     }
   }
 
@@ -753,18 +653,22 @@ async function main() {
 
   if (tasks.length === 0) {
     console.error("\n  ERROR: No matching smoke-test tasks found\n");
-    process.exit(1);
+    return EXIT_NOT_MEASURED;
   }
 
   console.log(
-    `\n  Benchmark Gate: ${tasks.length} tasks (concurrency: ${Math.min(CONCURRENCY, tasks.length)})${model ? ` [model: ${model}]` : ""}`,
+    `\n  Benchmark Gate: ${tasks.length} tasks (concurrency: ${Math.min(CONCURRENCY, tasks.length)}) [model: ${model}]`,
   );
   console.log(
     `  Mode: ${fullRun ? "FULL (all tasks)" : "SMOKE (one per category)"}\n`,
   );
 
   const startTime = Date.now();
-  const results = await runParallel(tasks, model, CONCURRENCY);
+  const results = await runParallel(
+    tasks,
+    `ollama:${model}`,
+    CONCURRENCY,
+  );
   const totalElapsed = Date.now() - startTime;
 
   const current = computeBenchmarkScore(results, CATEGORY_WEIGHTS);
@@ -804,10 +708,14 @@ async function main() {
     }
   }
 
+  // Check before any baseline is written: fake scores must not become one.
+  const unusable = findUnusableResults(current);
+  if (unusable) return notMeasured(unusable);
+
   // Helper: cache this commit as passing
   function cachePass() {
     if (shouldUseGateCache({ sha, updateBaseline, workingTreeClean })) {
-      saveCache(sha, {
+      saveCache(sha, baselineKey, {
         date: new Date().toISOString(),
         pass: true,
         finalScore: current.finalScore,
@@ -834,7 +742,13 @@ async function main() {
   }
 
   // No baseline yet — save one automatically
-  if (!baseline) {
+  if (!baseline && !updateBaseline) {
+    if (current.finalScore < MIN_BASELINE_SCORE) {
+      return notMeasured(
+        `first run of ${model} scored ${current.finalScore}/100, too low for a baseline`,
+        ["Review the failing tasks above, or accept it with --update-baseline."],
+      );
+    }
     saveBaseline(baselinePath, {
       date: new Date().toISOString(),
       sha,
@@ -861,7 +775,7 @@ async function main() {
       "\n  \x1b[33mNo baseline found — saved current run as baseline.\x1b[0m",
     );
     console.log(`  Baseline: ${baselinePath}\n`);
-    process.exit(0);
+    return EXIT_PASS;
   }
 
   if (updateBaseline) {
@@ -888,21 +802,7 @@ async function main() {
     recordGateRun("baseline-update");
     cachePass();
     console.log("\n  \x1b[32mBaseline updated.\x1b[0m\n");
-    process.exit(0);
-  }
-
-  // Sanity check: if all tasks finished in <2s the model never ran (instant failures)
-  // Don't let fake scores block a push — skip instead.
-  if (current.validCount > 0 && current.avgElapsed < 2000) {
-    console.log(
-      "\n  \x1b[33m⚠ Gate skipped: tasks completed too fast (avg " +
-        (current.avgElapsed / 1000).toFixed(2) +
-        "s) — model likely unreachable.\x1b[0m",
-    );
-    console.log(
-      "  Scores are unreliable; skipping gate to avoid false regressions.\n",
-    );
-    process.exit(0);
+    return EXIT_PASS;
   }
 
   // Decision
@@ -927,7 +827,7 @@ async function main() {
       );
     }
     cachePass();
-    process.exit(0);
+    return EXIT_PASS;
   } else {
     recordGateRun(decision.severity === "repeat" ? "repeat-fail" : "fail");
     console.log("\n  \x1b[31m\u2718 Gate: FAIL — regression detected:\x1b[0m");
@@ -939,21 +839,22 @@ async function main() {
       "  To update baseline after intentional changes: npm run benchmark:gate -- --update-baseline",
     );
     console.log("  To bypass: NEX_SKIP_BENCHMARK=1 git push\n");
-    process.exit(1);
+    return EXIT_REGRESSION;
   }
 }
 
 if (require.main === module) {
-  main().catch((err) => {
-    console.error("Gate failed:", err);
-    process.exit(1);
-  });
+  main()
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error("Gate failed:", err);
+      process.exit(EXIT_NOT_MEASURED);
+    });
 }
 
 module.exports = {
   evaluateGateRegression,
-  collectConfiguredOllamaModels,
-  findUnavailableOllamaModels,
+  findUnusableResults,
   getBaselineContext,
   getGateHistoryPath,
   hashBaseline,

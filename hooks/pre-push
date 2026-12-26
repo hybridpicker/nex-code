@@ -115,7 +115,15 @@ else
 
   if [ -f "$GATE_SCRIPT" ]; then
     echo "[pre-push] Running benchmark gate..."
-    if ! node "$GATE_SCRIPT"; then
+    GATE_EXIT=0
+    node "$GATE_SCRIPT" || GATE_EXIT=$?
+    if [ "$GATE_EXIT" -eq 3 ]; then
+      echo ""
+      echo "[pre-push] Benchmark gate could not measure anything — push blocked."
+      echo "[pre-push] See the reason above. Bypass: NEX_SKIP_BENCHMARK=1 git push"
+      echo ""
+      exit 1
+    elif [ "$GATE_EXIT" -ne 0 ]; then
       echo ""
       echo "╔══════════════════════════════════════════════════════════╗"
       echo "║  BENCHMARK REGRESSION — push blocked                    ║"

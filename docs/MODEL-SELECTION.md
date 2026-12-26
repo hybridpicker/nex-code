@@ -125,6 +125,24 @@ NEX_ROUTE_SCOPED_EDIT=glm-5.3
 NEX_PHASE_ROUTING=1    # enable phase routing (off by default)
 ```
 
+## Models Used by the Benchmark Gate
+
+`npm run benchmark:gate` ignores saved model settings. It reads the public Ollama Cloud
+catalog and tests the newest tool-capable model of each role's family:
+
+| Role   | Family              |
+| ------ | ------------------- |
+| strong | `glm-<version>`     |
+| fast   | `deepseek-v<version>-flash` |
+
+New versions and dated snapshots are picked up automatically. To test another family, change
+`ROLE_FAMILIES` in `scripts/benchmark-latest-models.js`. Use `-- --model <id>` to test one
+specific model.
+
+Each model has its own baseline, so its first usable run only sets the reference. If the
+configured endpoint does not answer, the gate uses a local Ollama app that is signed in to
+ollama.com. When nothing can be measured, it exits with code 3 and the push hook blocks.
+
 ## Per-Model Briefings
 
 Each model profile in `cli/model-profiles.js` includes an optional `briefing` field — a short (3-5 sentence) behavioral guide that is prepended to the system prompt. This gives each model targeted guidance before it reads any project context or tool rules.
