@@ -11,6 +11,7 @@ const {
   highlightCSS,
   highlightHTML,
   renderTable,
+  displayWidth,
   renderProgress,
   StreamRenderer,
 } = require("../cli/render");
@@ -362,6 +363,86 @@ npm install
     it("respects custom width", () => {
       const result = renderProgress("Custom", 5, 10, 10);
       expect(result).toContain("50%");
+    });
+  });
+
+  describe("markdown tables", () => {
+    const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
+    const table = "| Name | Note |\n|---|:-:|\n| `a|b` | **ok** ✅ |";
+
+    function withColumns(columns, fn) {
+      const original = process.stdout.columns;
+      process.stdout.columns = columns;
+      try {
+        return fn();
+      } finally {
+        process.stdout.columns = original;
+      }
+    }
+
+    it("renders aligned borders and inline styles", () => {
+      const out = renderMarkdown(table);
+      const lines = strip(out).split("\n");
+      expect(lines).toHaveLength(5);
+      expect(new Set(lines.map(displayWidth)).size).toBe(1);
+      expect(lines[0]).toContain("┬");
+      expect(lines[4]).toContain("┴");
+      expect(lines[3]).toContain("a|b");
+      expect(out).not.toContain("**");
+    });
+
+    it("wraps long cells to the terminal width without losing words", () => {
+      const words = Array.from({ length: 30 }, (_, i) => `word${i}`);
+      const out = withColumns(50, () =>
+        strip(renderMarkdown(`| A | B |\n|---|---|\n| x | ${words.join(" ")} |`)),
+      );
+      for (const line of out.split("\n"))
+        expect(displayWidth(line)).toBeLessThanOrEqual(48);
+      for (const word of words) expect(out).toContain(word);
+    });
+
+    it("lists values when there are too many columns", () => {
+      const row = (c) => `|${Array(8).fill(` ${c} `).join("|")}|`;
+      const out = withColumns(40, () =>
+        strip(renderMarkdown([row("header"), row("---"), row("value")].join("\n"))),
+      );
+      expect(out).toContain("header: value");
+      expect(out).not.toContain("┌");
+    });
+
+    it("leaves lines with pipes alone when they are no table", () => {
+      expect(renderMarkdown("| just text |")).toBe("| just text |");
+    });
+
+    it("streams a table once it is complete", () => {
+      const write = jest.spyOn(process.stdout, "write").mockImplementation(() => true);
+      const stream = new StreamRenderer();
+      stream.push(table.slice(0, 30));
+      expect(write).not.toHaveBeenCalled();
+      stream.push(table.slice(30) + "\nafter\n");
+      const out = strip(write.mock.calls.map((c) => c[0]).join(""));
+      write.mockRestore();
+      expect(out).toContain("┌");
+      expect(out.endsWith("after\n")).toBe(true);
+    });
+  });
+
+  describe("literal text", () => {
+    it("does not format inside code spans or arithmetic", () => {
+      expect(renderInline("`a*b*c`")).toBe(`${C.cyan}a*b*c${C.reset}`);
+      expect(renderInline("2 * 3 * 4")).toBe("2 * 3 * 4");
+    });
+
+    it.each([
+      ["css", "  margin: 10px; color: #ff0000;"],
+      ["js", 'const url = "https://example.com/if/42"; // for 1'],
+      ["html", '<a class="b" href="x">&amp;</a>'],
+      ["rust", "fn f<'a>(x: &'a str) { println!(\"1\") }"],
+      ["bash", "git log --oneline | grep 'fix 1' # last 2"],
+    ])("highlighting %s only adds color codes", (lang, code) => {
+      const out = highlightCode(code, lang);
+      expect(out).not.toBe(code);
+      expect(out.replace(/\x1b\[[0-9;]*m/g, "")).toBe(code);
     });
   });
 

@@ -49,6 +49,8 @@ const G = {
   dcircle: () => hasUnicode() ? "◎" : "@",
   circle: () => hasUnicode() ? "○" : "o",
   bullet: () => hasUnicode() ? "•" : "-",
+  todo: () => hasUnicode() ? "☐" : "[ ]",
+  done: () => hasUnicode() ? "☑" : "[x]",
 };
 
 function getTerminalWidth() {
@@ -56,126 +58,175 @@ function getTerminalWidth() {
 }
 
 /**
+ * Line-based markdown renderer shared by renderMarkdown() and StreamRenderer.
+ * Table rows are held back until the table ends, because column widths depend
+ * on every row.
+ */
+class MarkdownRenderer {
+  constructor() {
+    this.inCodeBlock = false;
+    this.codeBlockLang = "";
+    this.tableLines = [];
+  }
+
+  /** Render one source line. Returns zero or more output blocks. */
+  line(line) {
+    if (!this.inCodeBlock && /^\s*\|.*\|\s*$/.test(line)) {
+      this.tableLines.push(line);
+      return [];
+    }
+    return [...this._endTable(), this._renderLine(line)];
+  }
+
+  /** Emit whatever is still open at the end of the text. */
+  end() {
+    const out = this._endTable();
+    if (this.inCodeBlock) {
+      out.push(this._codeFooter());
+      this.inCodeBlock = false;
+      this.codeBlockLang = "";
+    }
+    return out;
+  }
+
+  _endTable() {
+    const lines = this.tableLines;
+    if (lines.length === 0) return [];
+    this.tableLines = [];
+    const isTable =
+      lines.length >= 2 && /^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(lines[1]);
+    if (!isTable) return lines.map((l) => this._renderLine(l));
+    const [headers, , ...rows] = lines.map(splitTableRow);
+    return [
+      renderTable(
+        headers.map(renderInline),
+        rows.map((row) => row.map(renderInline)),
+        getTerminalWidth(),
+      ),
+    ];
+  }
+
+  _codeFooter() {
+    const bar = G.h().repeat(Math.min(getTerminalWidth() - 1, 50));
+    return `${C.dim}${G.bl()}${bar}${C.reset}`;
+  }
+
+  _renderLine(line) {
+    const cols = getTerminalWidth();
+
+    // Code block toggle
+    if (line.trim().startsWith("```")) {
+      if (this.inCodeBlock) {
+        this.inCodeBlock = false;
+        this.codeBlockLang = "";
+        return this._codeFooter();
+      }
+      this.inCodeBlock = true;
+      this.codeBlockLang = line.trim().substring(3).trim();
+      const label = this.codeBlockLang ? ` ${this.codeBlockLang} ` : " code ";
+      const bar = G.h().repeat(
+        Math.max(0, Math.min(cols - label.length - 2, 50)),
+      );
+      return `${C.dim}${G.tl()}${label}${bar}${C.reset}`;
+    }
+    if (this.inCodeBlock) {
+      return `${C.dim}${G.v()}${C.reset} ${highlightCode(line, this.codeBlockLang)}`;
+    }
+
+    // Headings: weight and color carry the level, so text stays left-aligned
+    const heading = line.match(/^(#{1,6}) (.*)/);
+    if (heading) {
+      const level = heading[1].length;
+      const text = stripHeadingMarkers(heading[2]);
+      if (level === 1) {
+        const bar = G.h().repeat(Math.min(displayWidth(text), cols));
+        return `\n${C.bold}${C.primary}${text}${C.reset}\n${C.dim}${bar}${C.reset}`;
+      }
+      if (level === 2) return `${C.bold}${C.primary}${text}${C.reset}`;
+      if (level === 3) return `${C.bold}${C.cyan}${text}${C.reset}`;
+      return `${C.dim}${C.bold}${text}${C.reset}`;
+    }
+
+    // Horizontal rule
+    if (/^(\s*)(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      return `${C.dim}${G.h().repeat(Math.min(cols, 50))}${C.reset}`;
+    }
+
+    // Blockquote
+    const quote = line.match(/^(\s*)>\s?(.*)/);
+    if (quote) {
+      return wrapAnsi(
+        `${quote[1]}${C.dim}${G.bq()}${C.reset} ${C.dim}${renderInline(quote[2])}${C.reset}`,
+        cols,
+        quote[1] + "  ",
+      );
+    }
+
+    // Lists, including task lists
+    const item = line.match(/^(\s*)[-*]\s(?:\[([ xX])\]\s)?(.*)/);
+    if (item) {
+      const [, indent, check, content] = item;
+      let marker = `${C.cyan}${G.bullet()}${C.reset}`;
+      if (check === " ") marker = `${C.dim}${G.todo()}${C.reset}`;
+      else if (check) marker = `${C.green}${G.done()}${C.reset}`;
+      return wrapAnsi(
+        `${indent}${marker} ${renderInline(content)}`,
+        cols,
+        indent + "  ",
+      );
+    }
+
+    // Numbered lists
+    const numbered = line.match(/^(\s*)(\d+)\.\s(.*)/);
+    if (numbered) {
+      const [, indent, num, content] = numbered;
+      return wrapAnsi(
+        `${indent}${C.cyan}${num}.${C.reset} ${renderInline(content)}`,
+        cols,
+        indent + " ".repeat(num.length + 2),
+      );
+    }
+
+    return wrapAnsi(renderInline(line), cols);
+  }
+}
+
+/** Split "| a | b \\| c |" into trimmed cells. Pipes in code spans stay. */
+function splitTableRow(line) {
+  const cells = [];
+  let cell = "";
+  let inCode = false;
+  const inner = line.trim().slice(1, -1);
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === "\\" && inner[i + 1] === "|") {
+      cell += "|";
+      i++;
+    } else if (ch === "|" && !inCode) {
+      cells.push(cell.trim());
+      cell = "";
+    } else {
+      if (ch === "`") inCode = !inCode && inner.includes("`", i + 1);
+      cell += ch;
+    }
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/**
  * Render markdown-like text for terminal output
- * Supports: headers, bold, italic, code, code blocks, lists, links
+ * Supports: headings, bold, italic, code, code blocks, lists, tables, links
  * @param {string} text
  * @returns {string}
  */
 function renderMarkdown(text) {
   if (!text) return "";
-
-  const lines = text.split("\n");
-  const rendered = [];
-  let inCodeBlock = false;
-  let codeBlockLang = "";
-
-  for (const line of lines) {
-    const cols = getTerminalWidth();
-    // Code block toggle
-    if (line.trim().startsWith("```")) {
-      if (inCodeBlock) {
-        const bar = G.h().repeat(Math.min(cols - 1, 50));
-        rendered.push(`${C.dim}${G.bl()}${bar}${C.reset}`);
-        inCodeBlock = false;
-        codeBlockLang = "";
-      } else {
-        inCodeBlock = true;
-        codeBlockLang = line.trim().substring(3).trim();
-        const label = codeBlockLang ? ` ${codeBlockLang} ` : " code ";
-        const bar = G.h().repeat(Math.max(0, Math.min(cols - label.length - 2, 50)));
-        rendered.push(`${C.dim}${G.tl()}${label}${bar}${C.reset}`);
-      }
-      continue;
-    }
-
-    if (inCodeBlock) {
-      rendered.push(`${C.dim}${G.v()}${C.reset} ${highlightCode(line, codeBlockLang)}`);
-      continue;
-    }
-
-    // Headers (check longer prefixes first)
-    if (line.startsWith("###### ")) {
-      rendered.push(
-        `${C.dim}${C.cyan}      ${stripHeadingMarkers(line.substring(7))}${C.reset}`,
-      );
-      continue;
-    }
-    if (line.startsWith("##### ")) {
-      rendered.push(
-        `${C.dim}${C.cyan}     ${stripHeadingMarkers(line.substring(6))}${C.reset}`,
-      );
-      continue;
-    }
-    if (line.startsWith("#### ")) {
-      rendered.push(
-        `${C.dim}${C.bold}    ${stripHeadingMarkers(line.substring(5))}${C.reset}`,
-      );
-      continue;
-    }
-    if (line.startsWith("### ")) {
-      rendered.push(
-        `${C.bold}${C.cyan}   ${stripHeadingMarkers(line.substring(4))}${C.reset}`,
-      );
-      continue;
-    }
-    if (line.startsWith("## ")) {
-      rendered.push(
-        `${C.bold}${C.primary}  ${stripHeadingMarkers(line.substring(3))}${C.reset}`,
-      );
-      continue;
-    }
-    if (line.startsWith("# ")) {
-      const text = stripHeadingMarkers(line.substring(2));
-      const bar = G.h().repeat(Math.min(text.length + 2, cols - 2));
-      rendered.push(
-        `\n${C.bold}${C.primary}  ${text}${C.reset}\n${C.dim}  ${bar}${C.reset}`,
-      );
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^(\s*)(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      rendered.push(`${C.dim}${G.h().repeat(Math.min(cols, 50))}${C.reset}`);
-      continue;
-    }
-
-    // Blockquote
-    if (/^\s*>\s?/.test(line)) {
-      const indent = line.match(/^(\s*)/)[1];
-      const content = line.replace(/^\s*>\s?/, "");
-      const formatted = `${indent}${C.dim}${G.bq()}${C.reset} ${C.dim}${renderInline(content)}${C.reset}`;
-      rendered.push(wrapAnsi(formatted, cols, indent + "  "));
-      continue;
-    }
-
-    // Lists
-    if (/^\s*[-*]\s/.test(line)) {
-      const indent = line.match(/^(\s*)/)[1];
-      const content = line.replace(/^\s*[-*]\s/, "");
-      const formatted = `${indent}${C.cyan}${G.bullet()}${C.reset} ${renderInline(content)}`;
-      rendered.push(wrapAnsi(formatted, cols, indent + "  "));
-      continue;
-    }
-
-    // Numbered lists
-    if (/^\s*\d+\.\s/.test(line)) {
-      const match = line.match(/^(\s*)(\d+)\.\s(.*)/);
-      if (match) {
-        const indent = match[1];
-        const num = match[2];
-        const content = match[3];
-        const formatted = `${indent}${C.cyan}${num}.${C.reset} ${renderInline(content)}`;
-        const hang = indent + " ".repeat(num.length + 2);
-        rendered.push(wrapAnsi(formatted, cols, hang));
-        continue;
-      }
-    }
-
-    // Regular line
-    rendered.push(wrapAnsi(renderInline(line), cols));
-  }
-
-  return rendered.join("\n");
+  const md = new MarkdownRenderer();
+  const out = [];
+  for (const line of text.split("\n")) out.push(...md.line(line));
+  out.push(...md.end());
+  return out.join("\n");
 }
 
 /**
@@ -200,14 +251,24 @@ function stripHeadingMarkers(text) {
 function renderInline(text) {
   if (!text) return "";
 
+  // Code spans are literal, so format only the text between them
+  return text
+    .split(/(`[^`]+`)/)
+    .map((part) =>
+      /^`[^`]+`$/.test(part)
+        ? `${C.cyan}${part.slice(1, -1)}${C.reset}`
+        : renderEmphasis(part),
+    )
+    .join("");
+}
+
+function renderEmphasis(text) {
   return (
     text
-      // Inline code `code`
-      .replace(/`([^`]+)`/g, `${C.cyan}$1${C.reset}`)
       // Bold **text**
       .replace(/\*\*([^*]+)\*\*/g, `${C.bold}$1${C.reset}`)
-      // Italic *text*
-      .replace(/\*([^*]+)\*/g, `${C.dim}$1${C.reset}`)
+      // Italic *text*, but not arithmetic such as 2 * 3 * 4
+      .replace(/\*([^\s*](?:[^*]*[^\s*])?)\*/g, `${C.dim}$1${C.reset}`)
       // Links [text](url)
       .replace(
         /\[([^\]]+)\]\(([^)]+)\)/g,
@@ -251,149 +312,141 @@ function highlightCode(line, lang) {
     return highlightHTML(line);
   }
 
+  if (lang === "diff" || lang === "patch") {
+    return highlightDiff(line);
+  }
+
   // Default: no highlighting
   return line;
 }
 
+/**
+ * Color a line in a single pass. The first rule that matches at a position
+ * wins, so keywords inside strings and digits inside color codes stay intact.
+ * Rule patterns must not contain capture groups.
+ */
+function paint(line, rules) {
+  const pattern = new RegExp(
+    rules.map(([re]) => `(${re.source})`).join("|"),
+    "g",
+  );
+  return line.replace(pattern, (match, ...groups) => {
+    const rule = rules[groups.findIndex((g) => g !== undefined)];
+    return match && rule ? `${rule[1]}${match}${C.reset}` : match;
+  });
+}
+
+const SLASH_COMMENT = /\/\/.*$|\/\*.*?(?:\*\/|$)/;
+const HASH_COMMENT = /(?<!\S)#.*$/;
+const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/;
+const QUOTED_OR_TEMPLATE = new RegExp(`${QUOTED.source}|${/`(?:[^`\\]|\\.)*`/.source}`);
+const NUMBER = /\b\d+(?:\.\d+)?\b/;
+
 function highlightJS(line) {
-  const keywords =
-    /\b(const|let|var|function|return|if|else|for|while|class|import|export|from|require|async|await|new|this|throw|try|catch|switch|case|break|default|typeof|instanceof)\b/g;
-  const strings = /(["'`])(?:(?=(\\?))\2.)*?\1/g;
-  const comments = /(\/\/.*$)/;
-  const numbers = /\b(\d+\.?\d*)\b/g;
-
-  let result = line;
-  // Order matters: comments last (they override everything)
-  result = result.replace(numbers, `${C.yellow}$1${C.reset}`);
-  result = result.replace(keywords, `${C.magenta}$1${C.reset}`);
-  result = result.replace(strings, `${C.green}$&${C.reset}`);
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [SLASH_COMMENT, C.dim],
+    [QUOTED_OR_TEMPLATE, C.green],
+    [
+      /\b(?:const|let|var|function|return|if|else|for|while|class|import|export|from|require|async|await|new|this|throw|try|catch|switch|case|break|default|typeof|instanceof)\b/,
+      C.magenta,
+    ],
+    [NUMBER, C.yellow],
+  ]);
 }
 
 function highlightBash(line) {
-  const commands = /^(\s*)([\w-]+)/;
-  const flags = /(--?\w[\w-]*)/g;
-  const strings = /(["'])(?:(?=(\\?))\2.)*?\1/g;
-  const comments = /(#.*$)/;
-
-  let result = line;
-  result = result.replace(flags, `${C.cyan}$1${C.reset}`);
-  result = result.replace(commands, `$1${C.green}$2${C.reset}`);
-  result = result.replace(strings, `${C.yellow}$&${C.reset}`);
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [HASH_COMMENT, C.dim],
+    [QUOTED, C.yellow],
+    [/(?<=^\s*|[|;&]\s*)[\w./-]+/, C.green],
+    [/(?<=\s)--?\w[\w-]*/, C.cyan],
+  ]);
 }
 
 function highlightJSON(line) {
-  const keys = /("[\w-]+")\s*:/g;
-  const strings = /:\s*("(?:[^"\\]|\\.)*")/g;
-  const numbers = /:\s*(\d+\.?\d*)/g;
-  const booleans = /:\s*(true|false|null)/g;
-
-  let result = line;
-  result = result.replace(keys, `${C.cyan}$1${C.reset}:`);
-  result = result.replace(strings, `: ${C.green}$1${C.reset}`);
-  result = result.replace(numbers, `: ${C.yellow}$1${C.reset}`);
-  result = result.replace(booleans, `: ${C.magenta}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [/"(?:[^"\\]|\\.)*"(?=\s*:)/, C.cyan],
+    [/"(?:[^"\\]|\\.)*"/, C.green],
+    [/\b(?:true|false|null)\b/, C.magenta],
+    [/-?\b\d+(?:\.\d+)?\b/, C.yellow],
+  ]);
 }
 
 function highlightPython(line) {
-  const keywords =
-    /\b(def|class|if|elif|else|for|while|return|import|from|as|try|except|finally|raise|with|yield|lambda|pass|break|continue|and|or|not|in|is|None|True|False|self|async|await|nonlocal|global)\b/g;
-  const strings =
-    /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g;
-  const comments = /(#.*$)/;
-  const numbers = /\b(\d+\.?\d*)\b/g;
-  const decorators = /^(\s*@\w+)/;
-
-  let result = line;
-  result = result.replace(numbers, `${C.yellow}$1${C.reset}`);
-  result = result.replace(keywords, `${C.magenta}$1${C.reset}`);
-  result = result.replace(decorators, `${C.cyan}$1${C.reset}`);
-  result = result.replace(strings, `${C.green}$&${C.reset}`);
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [/"""[\s\S]*?"""|'''[\s\S]*?'''/, C.green],
+    [QUOTED, C.green],
+    [/#.*$/, C.dim],
+    [/(?<=^\s*)@[\w.]+/, C.cyan],
+    [
+      /\b(?:def|class|if|elif|else|for|while|return|import|from|as|try|except|finally|raise|with|yield|lambda|pass|break|continue|and|or|not|in|is|None|True|False|self|async|await|nonlocal|global)\b/,
+      C.magenta,
+    ],
+    [NUMBER, C.yellow],
+  ]);
 }
 
 function highlightGo(line) {
-  const keywords =
-    /\b(func|package|import|var|const|type|struct|interface|map|chan|go|defer|return|if|else|for|range|switch|case|default|break|continue|select|fallthrough|nil|true|false|make|new|len|cap|append|copy|delete|panic|recover)\b/g;
-  const types =
-    /\b(string|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|float32|float64|bool|byte|rune|error|any)\b/g;
-  const strings = /(["'`])(?:(?=(\\?))\2.)*?\1/g;
-  const comments = /(\/\/.*$)/;
-  const numbers = /\b(\d+\.?\d*)\b/g;
-
-  let result = line;
-  result = result.replace(numbers, `${C.yellow}$1${C.reset}`);
-  result = result.replace(types, `${C.cyan}$1${C.reset}`);
-  result = result.replace(keywords, `${C.magenta}$1${C.reset}`);
-  result = result.replace(strings, `${C.green}$&${C.reset}`);
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [SLASH_COMMENT, C.dim],
+    [QUOTED_OR_TEMPLATE, C.green],
+    [
+      /\b(?:func|package|import|var|const|type|struct|interface|map|chan|go|defer|return|if|else|for|range|switch|case|default|break|continue|select|fallthrough|nil|true|false|make|new|len|cap|append|copy|delete|panic|recover)\b/,
+      C.magenta,
+    ],
+    [
+      /\b(?:string|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|float32|float64|bool|byte|rune|error|any)\b/,
+      C.cyan,
+    ],
+    [NUMBER, C.yellow],
+  ]);
 }
 
 function highlightRust(line) {
-  const keywords =
-    /\b(fn|let|mut|const|struct|enum|impl|trait|pub|use|mod|crate|self|super|match|if|else|for|while|loop|return|break|continue|where|as|in|ref|move|async|await|unsafe|extern|type|static|dyn|macro_rules)\b/g;
-  const types =
-    /\b(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64|bool|char|str|String|Vec|Option|Result|Box|Rc|Arc|Self|Some|None|Ok|Err|true|false)\b/g;
-  const strings = /(["'])(?:(?=(\\?))\2.)*?\1/g;
-  const comments = /(\/\/.*$)/;
-  const numbers = /\b(\d+\.?\d*)\b/g;
-  const macros = /\b(\w+!)/g;
-
-  let result = line;
-  result = result.replace(numbers, `${C.yellow}$1${C.reset}`);
-  result = result.replace(types, `${C.cyan}$1${C.reset}`);
-  result = result.replace(keywords, `${C.magenta}$1${C.reset}`);
-  result = result.replace(macros, `${C.yellow}$1${C.reset}`);
-  result = result.replace(strings, `${C.green}$&${C.reset}`);
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [SLASH_COMMENT, C.dim],
+    // A lone quote starts a lifetime, so only match complete char literals
+    [/"(?:[^"\\]|\\.)*"|'(?:\\.|[^'\\])'/, C.green],
+    [/\b\w+!(?!=)/, C.yellow],
+    [
+      /\b(?:fn|let|mut|const|struct|enum|impl|trait|pub|use|mod|crate|self|super|match|if|else|for|while|loop|return|break|continue|where|as|in|ref|move|async|await|unsafe|extern|type|static|dyn)\b/,
+      C.magenta,
+    ],
+    [
+      /\b(?:i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64|bool|char|str|String|Vec|Option|Result|Box|Rc|Arc|Self|Some|None|Ok|Err|true|false)\b/,
+      C.cyan,
+    ],
+    [NUMBER, C.yellow],
+  ]);
 }
 
 function highlightCSS(line) {
-  const properties = /^(\s*)([\w-]+)\s*:/;
-  const values = /:\s*([^;]+)/;
-  const selectors = /^(\s*[.#@][\w-]+)/;
-  const numbers = /\b(\d+\.?\d*(px|em|rem|%|vh|vw|s|ms|deg|fr)?)\b/g;
-  const comments = /(\/\*.*?\*\/|\/\/.*$)/;
-  const colors = /(#[0-9a-fA-F]{3,8})\b/g;
-
-  let result = line;
-  result = result.replace(colors, `${C.yellow}$1${C.reset}`);
-  result = result.replace(numbers, `${C.yellow}$1${C.reset}`);
-  result = result.replace(properties, `$1${C.cyan}$2${C.reset}:`);
-  result = result.replace(selectors, `$1${C.magenta}$&${C.reset}`);
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-
-  return result;
+  return paint(line, [
+    [/\/\*.*?(?:\*\/|$)|(?<!\S)\/\/.*$/, C.dim],
+    [QUOTED, C.green],
+    [/(?<=:.*)#[0-9a-fA-F]{3,8}\b/, C.yellow],
+    [/(?<![\w-])-?\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|s|ms|deg|fr)?(?![\w-])/, C.yellow],
+    [/(?<=^\s*|[{;]\s*)[\w-]+(?=\s*:[^{]*$)/, C.cyan],
+    [/[.#@][A-Za-z_-][\w-]*/, C.magenta],
+  ]);
 }
 
 function highlightHTML(line) {
-  const tags = /<\/?(\w[\w-]*)/g;
-  const attrs = /\s([\w-]+)=/g;
-  const strings = /(["'])(?:(?=(\\?))\2.)*?\1/g;
-  const comments = /(<!--.*?-->)/g;
-  const entities = /(&\w+;)/g;
+  return paint(line, [
+    [/<!--.*?(?:-->|$)/, C.dim],
+    [/(?<=<\/?)[A-Za-z][\w-]*/, C.magenta],
+    [/(?<=\s)[\w:-]+(?==)/, C.cyan],
+    [/(?<==\s*)(?:"[^"]*"|'[^']*')/, C.green],
+    [/&#?\w+;/, C.yellow],
+  ]);
+}
 
-  let result = line;
-  result = result.replace(comments, `${C.dim}$1${C.reset}`);
-  result = result.replace(strings, `${C.green}$&${C.reset}`);
-  result = result.replace(tags, `<${C.magenta}$1${C.reset}`);
-  result = result.replace(attrs, ` ${C.cyan}$1${C.reset}=`);
-  result = result.replace(entities, `${C.yellow}$1${C.reset}`);
-
-  return result;
+function highlightDiff(line) {
+  if (/^@@/.test(line)) return `${C.cyan}${line}${C.reset}`;
+  if (/^(\+\+\+|---)/.test(line)) return `${C.bold}${line}${C.reset}`;
+  if (line.startsWith("+")) return `${C.green}${line}${C.reset}`;
+  if (line.startsWith("-")) return `${C.red}${line}${C.reset}`;
+  return line;
 }
 
 /**
@@ -454,48 +507,121 @@ function wrapAnsi(str, cols, hangingIndent = "") {
   return out;
 }
 
+const SGR = /\x1b\[[0-9;]*m/g;
+const ZERO_WIDTH = /[\u0300-\u036f\u200b-\u200d\ufe00-\ufe0f]/;
+const WIDE =
+  /[\u1100-\u115f\u2705\u274c\u26a1\u2b50\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60\u{1f300}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u;
+
+function charWidth(ch) {
+  if (ZERO_WIDTH.test(ch)) return 0;
+  return WIDE.test(ch) ? 2 : 1;
+}
+
+/** Number of terminal columns a string occupies, ignoring color codes. */
+function displayWidth(str) {
+  let width = 0;
+  for (const ch of String(str).replace(SGR, "")) width += charWidth(ch);
+  return width;
+}
+
+/** Wrap a styled table cell. Colors are closed and reopened per line. */
+function wrapCell(str, width) {
+  const lines = [];
+  let line = "";
+  let used = 0;
+  let style = "";
+  const breakLine = () => {
+    lines.push(style ? line + C.reset : line);
+    line = style;
+    used = 0;
+  };
+  for (const part of str.match(/\x1b\[[0-9;]*m|\s+|[^\s\x1b]+/g) || []) {
+    if (part[0] === "\x1b") {
+      style = part === C.reset ? "" : style + part;
+      line += part;
+      continue;
+    }
+    const partWidth = displayWidth(part);
+    if (/^\s/.test(part)) {
+      if (used > 0 && used + partWidth <= width) {
+        line += part;
+        used += partWidth;
+      }
+      continue;
+    }
+    if (used > 0 && used + partWidth > width) breakLine();
+    for (const ch of part) {
+      if (used > 0 && used + charWidth(ch) > width) breakLine();
+      line += ch;
+      used += charWidth(ch);
+    }
+  }
+  lines.push(line);
+  return lines;
+}
+
 /**
  * Render a table in the terminal
  * @param {string[]} headers
  * @param {string[][]} rows
+ * @param {number} [maxWidth] - shrink and wrap columns to fit this many columns
  * @returns {string}
  */
-function renderTable(headers, rows) {
+function renderTable(headers, rows, maxWidth = Infinity) {
   if (!headers || headers.length === 0) return "";
 
-  // Calculate column widths
-  const widths = headers.map((h, i) => {
-    const maxRow = rows.reduce(
-      (max, row) => Math.max(max, (row[i] || "").length),
-      0,
-    );
-    return Math.max(h.length, maxRow);
-  });
+  const cellsOf = (row) => headers.map((_, i) => row[i] || "");
+  const widths = headers.map((h, i) =>
+    Math.max(1, displayWidth(h), ...rows.map((row) => displayWidth(row[i] || ""))),
+  );
 
-  const V = G.v();
-  const H = G.h();
-  const CROSS = hasUnicode() ? "┼" : "+";
-  const T_DOWN = hasUnicode() ? "┬" : "+";
-  const T_UP = hasUnicode() ? "┴" : "+";
-  const sep = widths.map((w) => H.repeat(w + 2)).join(CROSS);
-  const headerLine = headers
-    .map((h, i) => ` ${C.bold}${h.padEnd(widths[i])}${C.reset} `)
-    .join(V);
-
-  const lines = [];
-  lines.push(`${C.dim}${G.tl()}${sep.replace(/\+/g, T_DOWN)}${G.tr()}${C.reset}`);
-  lines.push(`${C.dim}${V}${C.reset}${headerLine}${C.dim}${V}${C.reset}`);
-  lines.push(`${C.dim}${hasUnicode() ? "├" : "+"}${sep}${hasUnicode() ? "┤" : "+"}${C.reset}`);
-
-  for (const row of rows) {
-    const rowLine = headers
-      .map((_, i) => ` ${(row[i] || "").padEnd(widths[i])} `)
-      .join(`${C.dim}${V}${C.reset}`);
-    lines.push(`${C.dim}${V}${C.reset}${rowLine}${C.dim}${V}${C.reset}`);
+  // Take space from the widest column until the table fits
+  const MIN_COLUMN = 8;
+  const available = maxWidth - 3 * headers.length - 1;
+  let total = widths.reduce((sum, w) => sum + w, 0);
+  while (total > available) {
+    const widest = widths.indexOf(Math.max(...widths));
+    if (widths[widest] <= MIN_COLUMN) break;
+    widths[widest]--;
+    total--;
   }
 
-  lines.push(`${C.dim}${G.bl()}${sep.replace(/\+/g, T_UP)}${G.br()}${C.reset}`);
-  return lines.join("\n");
+  // Too many columns for this terminal: list each row as "header: value"
+  if (total > available) {
+    return rows
+      .map((row) =>
+        cellsOf(row)
+          .map((cell, i) => wrapAnsi(`${C.bold}${headers[i]}:${C.reset} ${cell}`, maxWidth, "  "))
+          .join("\n"),
+      )
+      .join(`\n${C.dim}${G.h().repeat(Math.min(maxWidth, 20))}${C.reset}\n`);
+  }
+
+  const uni = hasUnicode();
+  const bar = `${C.dim}${G.v()}${C.reset}`;
+  const rule = (left, joint, right) =>
+    `${C.dim}${left}${widths.map((w) => G.h().repeat(w + 2)).join(joint)}${right}${C.reset}`;
+  const renderRow = (cells, style = "") => {
+    const wrapped = cells.map((cell, i) =>
+      wrapCell(style ? `${style}${cell}${C.reset}` : cell, widths[i]),
+    );
+    const height = Math.max(...wrapped.map((c) => c.length));
+    return Array.from({ length: height }, (_, n) => {
+      const parts = wrapped.map((cell, i) => {
+        const text = cell[n] || "";
+        return ` ${text}${" ".repeat(Math.max(0, widths[i] - displayWidth(text)))} `;
+      });
+      return `${bar}${parts.join(bar)}${bar}`;
+    }).join("\n");
+  };
+
+  return [
+    rule(G.tl(), uni ? "┬" : "+", G.tr()),
+    renderRow(cellsOf(headers), C.bold),
+    rule(uni ? "├" : "+", uni ? "┼" : "+", uni ? "┤" : "+"),
+    ...rows.map((row) => renderRow(cellsOf(row))),
+    rule(G.bl(), uni ? "┴" : "+", G.br()),
+  ].join("\n");
 }
 
 /**
@@ -522,8 +648,7 @@ function renderProgress(label, current, total, width = 30) {
 class StreamRenderer {
   constructor() {
     this.buffer = "";
-    this.inCodeBlock = false;
-    this.codeBlockLang = "";
+    this.markdown = new MarkdownRenderer();
     this.lineCount = 0;
     // Streaming cursor state
     this._cursorTimer = null;
@@ -623,127 +748,13 @@ class StreamRenderer {
       this._renderLine(this.buffer);
       this.buffer = "";
     }
-    // Reset state
-    if (this.inCodeBlock) {
-      const cols = getTerminalWidth();
-      this._safeWrite(`${C.dim}${G.bl()}${G.h().repeat(Math.min(cols - 1, 50))}${C.reset}\n`);
-      this.inCodeBlock = false;
-      this.codeBlockLang = "";
-    }
+    for (const block of this.markdown.end()) this._safeWrite(`${block}\n`);
   }
 
   _renderLine(line) {
-    const cols = getTerminalWidth();
-
-    // Code block toggle
-    if (line.trim().startsWith("```")) {
-      if (this.inCodeBlock) {
-        const bar = G.h().repeat(Math.min(cols - 1, 50));
-        this._safeWrite(`${C.dim}${G.bl()}${bar}${C.reset}\n`);
-        this.inCodeBlock = false;
-        this.codeBlockLang = "";
-      } else {
-        this.inCodeBlock = true;
-        this.codeBlockLang = line.trim().substring(3).trim();
-        const label = this.codeBlockLang ? ` ${this.codeBlockLang} ` : " code ";
-        const bar = G.h().repeat(Math.max(0, Math.min(cols - label.length - 2, 50)));
-        this._safeWrite(`${C.dim}${G.tl()}${label}${bar}${C.reset}\n`);
-      }
-      return;
-    }
-
-    if (this.inCodeBlock) {
-      this._safeWrite(`${C.dim}${G.v()}${C.reset} ${highlightCode(line, this.codeBlockLang)}\n`);
-      return;
-    }
-
-    // Headers (check longer prefixes first)
-    if (line.startsWith("###### ")) {
-      this._safeWrite(
-        `${C.dim}${C.cyan}      ${stripHeadingMarkers(line.substring(7))}${C.reset}\n`,
-      );
-      return;
-    }
-    if (line.startsWith("##### ")) {
-      this._safeWrite(
-        `${C.dim}${C.cyan}     ${stripHeadingMarkers(line.substring(6))}${C.reset}\n`,
-      );
-      return;
-    }
-    if (line.startsWith("#### ")) {
-      this._safeWrite(
-        `${C.dim}${C.bold}    ${stripHeadingMarkers(line.substring(5))}${C.reset}\n`,
-      );
-      return;
-    }
-    if (line.startsWith("### ")) {
-      this._safeWrite(
-        `${C.bold}${C.cyan}   ${stripHeadingMarkers(line.substring(4))}${C.reset}\n`,
-      );
-      return;
-    }
-    if (line.startsWith("## ")) {
-      this._safeWrite(
-        `${C.bold}${C.primary}  ${stripHeadingMarkers(line.substring(3))}${C.reset}\n`,
-      );
-      return;
-    }
-    if (line.startsWith("# ")) {
-      const text = stripHeadingMarkers(line.substring(2));
-      const bar = G.h().repeat(Math.min(text.length + 2, cols - 2));
-      this._safeWrite(
-        `\n${C.bold}${C.primary}  ${text}${C.reset}\n${C.dim}  ${bar}${C.reset}\n`,
-      );
-      return;
-    }
-
-    // Horizontal rule
-    if (/^(\s*)(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      this._safeWrite(`${C.dim}${G.h().repeat(Math.min(cols, 50))}${C.reset}\n`);
-      return;
-    }
-
-    // Blockquote
-    if (/^\s*>\s?/.test(line)) {
-      const indent = line.match(/^(\s*)/)[1];
-      const content = line.replace(/^\s*>\s?/, "");
-      const formatted = `${indent}${C.dim}${G.bq()}${C.reset} ${C.dim}${renderInline(content)}${C.reset}`;
-      const wrapped = wrapAnsi(formatted, cols, indent + "  ");
-      this._safeWrite(`${wrapped}\n`);
-      return;
-    }
-
-    // Lists
-    if (/^\s*[-*]\s/.test(line)) {
-      const indent = line.match(/^(\s*)/)[1];
-      const content = line.replace(/^\s*[-*]\s/, "");
-      const formatted = `${indent}${C.cyan}•${C.reset} ${renderInline(content)}`;
-      const wrapped = wrapAnsi(formatted, cols, indent + "  ");
-      this._safeWrite(`${wrapped}\n`);
-      return;
-    }
-
-    // Numbered lists
-    if (/^\s*\d+\.\s/.test(line)) {
-      const match = line.match(/^(\s*)(\d+)\.\s(.*)/);
-      if (match) {
-        const indent = match[1];
-        const num = match[2];
-        const content = match[3];
-        const formatted = `${indent}${C.cyan}${num}.${C.reset} ${renderInline(content)}`;
-        const hang = indent + " ".repeat(num.length + 2);
-        const wrapped = wrapAnsi(formatted, cols, hang);
-        this._safeWrite(`${wrapped}\n`);
-        return;
-      }
-    }
-
-    // Regular line
-    const wrapped = wrapAnsi(renderInline(line), cols);
-    this._safeWrite(`${wrapped}\n`);
+    for (const block of this.markdown.line(line)) this._safeWrite(`${block}\n`);
   }
 }
-
 
 /**
  * Render a directory tree with colored entries.
@@ -887,6 +898,7 @@ module.exports = {
   highlightCSS,
   highlightHTML,
   renderTable,
+  displayWidth,
   renderProgress,
   wrapAnsi,
   StreamRenderer,

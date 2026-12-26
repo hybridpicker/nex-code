@@ -817,6 +817,14 @@ function createJsonModeHooks() {
   };
 }
 
+/** Terminals get rendered markdown; pipes and files get the raw text. */
+function writeFinalAnswer(text) {
+  const out = process.stdout.isTTY
+    ? require("../cli/render").renderMarkdown(text)
+    : text;
+  process.stdout.write(out + "\n");
+}
+
 function createPlainHeadlessHooks() {
   process.env.NEX_SERVER = "1";
   let streamedText = "";
@@ -1051,7 +1059,7 @@ async function runHeadlessTask(task) {
         if (!jsonModeState) {
           if (plainModeState) {
             plainModeState.restore();
-            process.stdout.write(recoveredResponse + "\n");
+            writeFinalAnswer(recoveredResponse);
           }
           process.exit(0);
           return;
@@ -1118,7 +1126,7 @@ async function runHeadlessTask(task) {
       if (!jsonModeState) {
         if (plainModeState) {
           plainModeState.restore();
-          process.stdout.write(recoveredResponse + "\n");
+          writeFinalAnswer(recoveredResponse);
         }
         process.exit(0);
         return;
@@ -1142,7 +1150,7 @@ async function runHeadlessTask(task) {
     if (!jsonModeState) {
       if (plainModeState) {
         plainModeState.restore();
-        if (finalResponse) process.stdout.write(finalResponse + "\n");
+        if (finalResponse) writeFinalAnswer(finalResponse);
       }
       process.exit(looksLikeFailedHeadlessConclusion(finalResponse) ? 1 : 0);
       return;
