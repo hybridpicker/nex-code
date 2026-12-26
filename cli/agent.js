@@ -6570,6 +6570,7 @@ class ErrorBoundary extends React.Component {
 }
 
 function _resetSessionTracking() {
+  _leanSshState = null;
   _sessionBashCmdCounts.clear();
   _sessionGrepPatternCounts.clear();
   _sessionGrepFileCounts.clear();
@@ -7145,6 +7146,106 @@ let _serverHooks = null;
 // so unit tests and server mode can suppress stdout noise deterministically.
 let _turnSilent = false;
 
+// ─── Lean core (NEX_CORE=lean) ───────────────────────────────
+
+let _leanSshState = null;
+
+async function _runLeanCore(userInput, serverHooks, opts) {
+  const loop = require("./core/loop");
+  _serverHooks = serverHooks;
+  _turnSilent = !!opts.silent;
+  _currentToolUserPrompt = typeof userInput === "string" ? userInput : "";
+  _leanSshState = _leanSshState || loop.createSshState();
+  return loop.runLeanLoop(userInput, _leanHost(_currentToolUserPrompt), {
+    maxTurns: MAX_ITERATIONS,
+    stallMs: getModelProfile(getActiveModelId()).staleAbort,
+    output:
+      serverHooks || opts.silent
+        ? loop.createHookOutput(serverHooks)
+        : loop.createTerminalOutput(),
+  });
+}
+
+/** Conversation state and tool execution the lean loop shares with this file. */
+function _leanHost(prompt) {
+  return {
+    sshState: _leanSshState,
+    getMessages: () => conversationMessages,
+    trimHistory: trimConversationHistory,
+    buildUserContent: async (input) => buildUserContent(input),
+    buildSystemPrompt: () => _buildLeanSystemPrompt(prompt),
+    getTools() {
+      const tools = getCachedFilteredTools(getAllToolDefinitions());
+      return isPlanMode()
+        ? tools.filter((t) => PLAN_MODE_ALLOWED_TOOLS.has(t.function.name))
+        : tools;
+    },
+    getAbortSignal: () => _getAbortSignal(),
+    prepareToolCall,
+    executeTool: (prep) => executeSingleTool(prep, true),
+    isToolError: _isToolResultError,
+    gitPreflight: () => _leanGitPreflight(prompt),
+    drainNote: _drainMidRunBuffer,
+    drainBackgroundJobs: (api) =>
+      _drainCompletedBackgroundJobs(conversationMessages, api),
+    hasBackgroundJobs: () =>
+      require("./background-jobs").hasPendingOrCompletedJobs(),
+    onAnswer(text) {
+      // "/plan approve" runs the plan stored here
+      if (!isPlanMode()) return;
+      setPlanContent(text);
+      _savePlanToFile(text);
+      const steps = extractStepsFromText(text);
+      if (steps.length > 0) createPlan(prompt.slice(0, 120) || "Task", steps);
+    },
+    scoreSession: _scoreAndPrint,
+    setLastError(message) {
+      _lastApiError = message;
+    },
+  };
+}
+
+async function _buildLeanSystemPrompt(prompt) {
+  const parts = [await buildSystemPrompt()];
+  try {
+    parts.push(await require("./brain").getBrainContext(prompt));
+  } catch (err) {
+    debugLog(`[agent] brain context failed: ${err.message}`);
+  }
+  for (const skill of matchSkillTriggers(prompt))
+    parts.push(`[Triggered: ${skill.name}]\n${skill.instructions}`);
+  parts.push(_buildTurnLanguagePrompt(prompt));
+  return parts.filter(Boolean).join("\n");
+}
+
+/**
+ * Enforce a clean worktree and the right branch for prompts that demand it. As in
+ * the existing core, the demand stays active for the rest of the conversation.
+ * @returns {Promise<string|null>} why the run must not start
+ */
+async function _leanGitPreflight(prompt) {
+  if (_shouldRequireGitPreflight(prompt)) {
+    _stickyGitPreflightRequired = true;
+    _stickyGitRequiredBranch =
+      _extractRequiredBranch(prompt) || _stickyGitRequiredBranch;
+  }
+  if (!_stickyGitPreflightRequired) return null;
+  _gitPreflight = null;
+  const check = await _runGitPreflightIfNeeded(prompt, [], conversationMessages);
+  if (check.ok) return null;
+  const required = check.requiredBranch
+    ? ` Required branch: ${check.requiredBranch}.`
+    : "";
+  const dirty = check.dirty
+    ? ` The worktree has ${check.changedFiles.length} uncommitted change(s).`
+    : "";
+  return (
+    "the request requires a clean worktree on the right branch, and " +
+    `\`${check.command}\` did not confirm that.` +
+    ` Current branch: ${check.branch || "unknown"}.${required}${dirty}`
+  );
+}
+
 /**
  * Process a single user input through the agentic loop.
  * Maintains conversation state across calls.
@@ -7152,6 +7253,8 @@ let _turnSilent = false;
  * @param {{ onToken?: Function, onThinkingToken?: Function, onToolStart?: Function, onToolEnd?: Function } | null} [serverHooks]
  */
 async function processInput(userInput, serverHooks = null, opts = {}) {
+  if (process.env.NEX_CORE === "lean")
+    return _runLeanCore(userInput, serverHooks, opts);
   _lastApiError = null;
   _currentToolUserPrompt = typeof userInput === "string" ? userInput : "";
   // Resolve per-model guard profile at session start
