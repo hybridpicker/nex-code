@@ -17,6 +17,8 @@ const {
 } = require("../cli/render");
 const { C } = require("../cli/ui");
 
+const { spinnerFrame } = require("../cli/spinner");
+
 describe("render.js", () => {
   // ─── renderInline ──────────────────────────────────────────
   describe("renderInline()", () => {
@@ -767,27 +769,27 @@ npm install
       process.stderr.isTTY = origIsTTY;
     });
 
-    it("startCursor hides terminal cursor and renders first bouncing ball frame", () => {
+    it("startCursor hides terminal cursor and renders the first spinner frame", () => {
       const sr = new StreamRenderer();
       sr.startCursor();
       expect(sr._cursorActive).toBe(true);
       expect(sr._cursorTimer).not.toBeNull();
       // First write: hide terminal cursor (on stderr)
       expect(stderrSpy.mock.calls[0][0]).toBe("\x1b[?25l");
-      // Second write: frame 0 (● in cyan)
-      expect(stderrSpy.mock.calls[1][0]).toContain("●");
-      expect(stderrSpy.mock.calls[1][0]).toContain(require("../cli/theme").T.cyan);
+      // Second write: frame 0
+      expect(stderrSpy.mock.calls[1][0]).toContain(spinnerFrame(0));
+      expect(stderrSpy.mock.calls[1][0]).toContain(C.primary);
       sr.stopCursor();
     });
 
-    it("cursor advances bouncing ball frame on each interval tick", () => {
+    it("cursor advances the spinner frame on each interval tick", () => {
       const sr = new StreamRenderer();
       sr.startCursor();
       // calls[0] = hide cursor, calls[1] = first frame
-      expect(stderrSpy.mock.calls[1][0]).toContain("●");
+      expect(stderrSpy.mock.calls[1][0]).toContain(spinnerFrame(0));
       // Advance one interval tick (100ms) — next frame should appear
       jest.advanceTimersByTime(100);
-      expect(stderrSpy.mock.calls[2][0]).toContain("●");
+      expect(stderrSpy.mock.calls[2][0]).toContain(spinnerFrame(1));
       sr.stopCursor();
     });
 
@@ -814,9 +816,9 @@ npm install
       expect(stderrCalls[0]).toBe("\x1b[2K\r");
       // Content rendered on stdout
       expect(stdoutCalls.some((c) => c.includes("hello"))).toBe(true);
-      // Last stderr: cursor reappears (bouncing ball continues)
+      // Last stderr: cursor reappears with the next frame
       const lastStderr = stderrCalls[stderrCalls.length - 1];
-      expect(lastStderr).toContain("●");
+      expect(lastStderr).toContain(spinnerFrame(1));
       sr.stopCursor();
     });
 

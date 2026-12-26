@@ -686,15 +686,10 @@ class StreamRenderer {
   }
 
   _renderCursor() {
-    // Bouncing ball — matches the Thinking... spinner style
-    const BOUNCE_WIDTH = 5;
-    const BOUNCE_POSITIONS = [0, 1, 2, 3, 4, 3, 2, 1];
-    const pos = BOUNCE_POSITIONS[this._cursorFrame % BOUNCE_POSITIONS.length];
-    let track = "";
-    for (let i = 0; i < BOUNCE_WIDTH; i++) {
-      track += i === pos ? `${require("./theme").T.cyan}●${require("./theme").T.reset}` : " ";
-    }
-    this._cursorWrite(`\x1b[2K\r${track}`);
+    const { C: colors, spinnerFrame } = require("./spinner");
+    this._cursorWrite(
+      `\x1b[2K\r${colors.primary}${spinnerFrame(this._cursorFrame)}${colors.reset}`,
+    );
     this._cursorFrame++;
   }
 

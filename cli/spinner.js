@@ -5,72 +5,116 @@
 
 const { T: C } = require("./theme");
 
-// Bouncing ball: positions 0→4→0 ping-pong along a fixed-width track
-const BOUNCE_WIDTH = 5;
-const BOUNCE_POSITIONS = (() => {
-  const p = [];
-  for (let i = 0; i < BOUNCE_WIDTH; i++) p.push(i);
-  for (let i = BOUNCE_WIDTH - 2; i >= 1; i--) p.push(i);
-  return p; // [0,1,2,3,4,3,2,1]
-})();
+const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const ASCII_FRAMES = ["|", "/", "-", "\\"];
+const FRAME_MS = 100;
+const HINT_AFTER_SECS = 3;
 
-const TASK_FRAMES = ["✽", "✦", "✧", "✦"];
-const MOTION_FRAMES = ["·  ", "·· ", "···", " ··"];
-
-function getSpinnerPhase(text = "") {
-  const lower = String(text).toLowerCase();
-
-  if (
-    lower.includes("search") ||
-    lower.includes("read") ||
-    lower.includes("list") ||
-    lower.includes("inspect")
-  ) {
-    return { glyph: "◌", color: C.cyan, accent: "scan" };
-  }
-  if (
-    lower.includes("write") ||
-    lower.includes("edit") ||
-    lower.includes("patch") ||
-    lower.includes("build")
-  ) {
-    return { glyph: "✦", color: C.yellow, accent: "shape" };
-  }
-  if (
-    lower.includes("test") ||
-    lower.includes("diff") ||
-    lower.includes("check") ||
-    lower.includes("verify")
-  ) {
-    return { glyph: "▣", color: C.green, accent: "verify" };
-  }
-  if (
-    lower.includes("wait") ||
-    lower.includes("github") ||
-    lower.includes("fetch") ||
-    lower.includes("browser")
-  ) {
-    return { glyph: "◍", color: C.blue, accent: "wait" };
-  }
-  return { glyph: "●", color: C.cyan, accent: "think" };
+function supportsUnicode() {
+  const locale =
+    process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || "";
+  // The Linux text console has no glyphs for these frames
+  return process.env.TERM !== "linux" && !/^(C|POSIX)$/.test(locale);
 }
 
-function renderMotionTrack(pos, glyph, color) {
-  let track = "";
-  for (let i = 0; i < BOUNCE_WIDTH; i++) {
-    if (i === pos) {
-      track += `${color}${glyph}${C.reset}`;
-    } else if (i === pos - 1 || i === pos + 1) {
-      track += `${C.dim}·${C.reset}`;
-    } else {
-      track += `${C.dim}·${C.reset}`;
-    }
-  }
-  return track;
+/** Animation glyph for a frame number, shared by every progress display. */
+function spinnerFrame(frame) {
+  const frames = supportsUnicode() ? FRAMES : ASCII_FRAMES;
+  return frames[frame % frames.length];
 }
 
-function getMotionSuffix(frame) {
-  return `${C.dim}${MOTION_FRAMES[frame % MOTION_FRAMES.length]}${C.reset}`;
+/** Color by kind of work. Whole words only, so "thread" is not a read. */
+function statusColor(text) {
+  if (/\b(search|read|list|inspect|scan|glob|grep)/i.test(text)) return C.cyan;
+  if (/\b(writ|edit|patch|build)/i.test(text)) return C.yellow;
+  if (/\b(test|diff|check|verif)/i.test(text)) return C.green;
+  if (/\b(wait|retry|github|fetch|browser)/i.test(text)) return C.blue;
+  return C.primary;
+}
+
+function formatElapsed(startTime) {
+  if (!startTime) return "";
+  const totalSecs = Math.floor((Date.now() - startTime) / 1000);
+  if (totalSecs < 1) return "";
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return mins > 0 ? `${mins}m ${String(secs).padStart(2, "0")}s` : `${secs}s`;
+}
+
+function clip(text, max) {
+  const chars = [...text];
+  return chars.length > max
+    ? `${chars.slice(0, Math.max(1, max - 1)).join("")}…`
+    : text;
+}
+
+/** Let a short highlight travel across the label, then pause. */
+function shimmer(label, frame, color) {
+  const chars = [...label];
+  const pos = (frame % (chars.length + 12)) - 3; // frame 0 shows plain text
+  const from = Math.max(0, pos);
+  const to = Math.max(0, Math.min(chars.length, pos + 3));
+  if (from >= to) return label;
+  return (
+    chars.slice(0, from).join("") +
+    `${color}${C.bold}${chars.slice(from, to).join("")}${C.reset}` +
+    chars.slice(to).join("")
+  );
+}
+
+/**
+ * One status line: "⠹ Reasoning… (step 3 · 12s · ctrl+c to cancel)".
+ * It never exceeds the terminal width, because a wrapped line cannot be
+ * erased by the next frame.
+ */
+function renderStatusLine({ text, frame, startTime, info = [] }) {
+  const details = [...info];
+  let label = String(text)
+    .replace(/\s*\((step \d+)\)/, (_, step) => {
+      details.unshift(step);
+      return "";
+    })
+    .replace(/^⏺\s*/, "") // the animated glyph already marks the line
+    .replace(/\s+/g, " ")
+    .replace(/(\.{3}|…)$/, "")
+    .trim();
+  const elapsed = formatElapsed(startTime);
+  if (elapsed) details.push(elapsed);
+  if (startTime && Date.now() - startTime >= HINT_AFTER_SECS * 1000)
+    details.push("ctrl+c to cancel");
+
+  const room = Math.max(10, (process.stderr.columns || 80) - 3);
+  const minLabel = Math.min([...label].length + 1, 20);
+  // Drop the least important detail first when space is short
+  const suffixOf = () => (details.length ? ` (${details.join(" · ")})` : "");
+  while (details.length && minLabel + [...suffixOf()].length > room) details.pop();
+  const suffix = suffixOf();
+
+  if (/[\p{L}\p{N}]$/u.test(label)) label += "…";
+  label = clip(label, room - [...suffix].length);
+  const color = statusColor(label);
+  return (
+    `\x1b[2K\r${color}${spinnerFrame(frame)}${C.reset} ` +
+    `${shimmer(label, frame, color)}${C.dim}${suffix}${C.reset}`
+  );
+}
+
+// Status lines share one terminal row. A tool can start its own while the
+// general one still runs, so only the most recently started line draws.
+const _statusLines = [];
+
+function claimStatusLine(owner) {
+  releaseStatusLine(owner);
+  _statusLines.push(owner);
+}
+
+function releaseStatusLine(owner) {
+  const index = _statusLines.indexOf(owner);
+  if (index !== -1) _statusLines.splice(index, 1);
+}
+
+function isCovered(owner) {
+  return _statusLines.includes(owner) && _statusLines[_statusLines.length - 1] !== owner;
 }
 
 class Spinner {
@@ -82,24 +126,13 @@ class Spinner {
   }
 
   _render() {
-    if (this._stopped) return;
-    const pos = BOUNCE_POSITIONS[this.frame % BOUNCE_POSITIONS.length];
-    const phase = getSpinnerPhase(this.text);
-    const track = renderMotionTrack(pos, phase.glyph, phase.color);
-    const motion = getMotionSuffix(this.frame);
-    let elapsed = "";
-    if (this.startTime) {
-      const totalSecs = Math.floor((Date.now() - this.startTime) / 1000);
-      if (totalSecs >= 60) {
-        const mins = Math.floor(totalSecs / 60);
-        const secs = totalSecs % 60;
-        elapsed = ` ${C.dim}${mins}m ${String(secs).padStart(2, "0")}s${C.reset}`;
-      } else if (totalSecs >= 1) {
-        elapsed = ` ${C.dim}${totalSecs}s${C.reset}`;
-      }
-    }
+    if (this._stopped || isCovered(this)) return;
     process.stderr.write(
-      `\x1b[2K\r${phase.color}${phase.accent.toUpperCase()}${C.reset}${motion} ${track} ${C.dim}${this.text}${C.reset}${elapsed}`,
+      renderStatusLine({
+        text: this.text,
+        frame: this.frame,
+        startTime: this.startTime,
+      }),
     );
     this.frame++;
   }
@@ -109,9 +142,10 @@ class Spinner {
     this.startTime = Date.now();
     // Skip animation in non-TTY (headless) mode — no visual benefit, just overhead
     if (!process.stderr.isTTY) return;
+    claimStatusLine(this);
     process.stderr.write("\x1b[?25l"); // hide cursor
     this._render(); // render first frame immediately
-    this.interval = setInterval(() => this._render(), 100);
+    this.interval = setInterval(() => this._render(), FRAME_MS);
   }
 
   update(text) {
@@ -120,6 +154,7 @@ class Spinner {
 
   stop() {
     this._stopped = true;
+    releaseStatusLine(this);
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
@@ -133,7 +168,7 @@ class Spinner {
 }
 
 // ─── MultiProgress ────────────────────────────────────────────
-// MultiProgress reuses the same bounce positions as the main Spinner
+// One line per parallel task, each with its own state icon
 
 class MultiProgress {
   /**
@@ -149,18 +184,12 @@ class MultiProgress {
   }
 
   _formatElapsed() {
-    if (!this.startTime) return "";
-    const totalSecs = Math.floor((Date.now() - this.startTime) / 1000);
-    if (totalSecs < 1) return "";
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    return mins > 0 ? `${mins}m ${String(secs).padStart(2, "0")}s` : `${secs}s`;
+    return formatElapsed(this.startTime);
   }
 
   _render() {
     if (this._stopped) return;
-    const pos = BOUNCE_POSITIONS[this.frame % BOUNCE_POSITIONS.length];
-    const ball = `${C.cyan}◌${C.reset}`;
+    const running = `${C.cyan}${spinnerFrame(this.frame)}${C.reset}`;
     const elapsed = this._formatElapsed();
     const elapsedStr = elapsed ? ` ${C.dim}${elapsed}${C.reset}` : "";
     // Truncate labels to terminal width to prevent line wrapping (which breaks cursor math)
@@ -183,7 +212,7 @@ class MultiProgress {
           color = C.yellow;
           break;
         default:
-          icon = i === pos ? ball : `${C.dim}·${C.reset}`;
+          icon = running;
           color = "";
       }
       // Show elapsed on last line only
@@ -214,7 +243,7 @@ class MultiProgress {
     if (this.lineCount > 0) buf += `\x1b[${this.lineCount}A`;
     process.stderr.write(buf);
     this._render();
-    this.interval = setInterval(() => this._render(), 100);
+    this.interval = setInterval(() => this._render(), FRAME_MS);
   }
 
   /**
@@ -288,6 +317,14 @@ const TASK_COLORS = {
 
 let _activeTaskProgress = null;
 
+/** Shorten a task so its line never wraps, which would break cursor moves. */
+function taskLabel(description) {
+  const max = Math.max(12, Math.min(55, (process.stderr.columns || 80) - 9));
+  return description.length > max
+    ? description.substring(0, max - 3) + "..."
+    : description;
+}
+
 class TaskProgress {
   /**
    * @param {string} name - Header label for the task list
@@ -309,12 +346,7 @@ class TaskProgress {
   }
 
   _formatElapsed() {
-    if (!this.startTime) return "";
-    const totalSecs = Math.floor((Date.now() - this.startTime) / 1000);
-    if (totalSecs < 1) return "";
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    return mins > 0 ? `${mins}m ${String(secs).padStart(2, "0")}s` : `${secs}s`;
+    return formatElapsed(this.startTime);
   }
 
   _formatTokens() {
@@ -325,7 +357,7 @@ class TaskProgress {
 
   _render() {
     if (this._stopped) return;
-    const f = TASK_FRAMES[this.frame % TASK_FRAMES.length];
+    const f = spinnerFrame(this.frame);
     const elapsed = this._formatElapsed();
     const tokStr = this._formatTokens();
     const stats = [elapsed, tokStr ? `↓ ${tokStr} tokens` : ""]
@@ -340,10 +372,7 @@ class TaskProgress {
       const connector = i === 0 ? "⎿" : "│";
       const icon = TASK_ICONS[t.status] || TASK_ICONS.pending;
       const color = TASK_COLORS[t.status] || TASK_COLORS.pending;
-      const desc =
-        t.description.length > 55
-          ? t.description.substring(0, 52) + "..."
-          : t.description;
+      const desc = taskLabel(t.description);
       buf += `\x1b[2K  ${C.dim}${connector}${C.reset}  ${color}${icon}${C.reset} ${desc}\n`;
     }
 
@@ -436,16 +465,15 @@ class TaskProgress {
         ? `${done}/${total} done, ${failed} failed`
         : `${done}/${total} done`;
 
-    let buf = `\x1b[2K${C.green}${C.bold}✔${C.reset} ${C.bold}${this.name}${C.reset} ${C.dim}(${elapsed} · ${summary})${C.reset}\n`;
+    const stats = [elapsed, summary].filter(Boolean).join(" · ");
+    const icon = failed > 0 ? `${C.red}${C.bold}✗` : `${C.green}${C.bold}✔`;
+    let buf = `\x1b[2K${icon}${C.reset} ${C.bold}${this.name}${C.reset} ${C.dim}(${stats})${C.reset}\n`;
     for (let i = 0; i < this.tasks.length; i++) {
       const t = this.tasks[i];
       const connector = i === 0 ? "⎿" : "│";
       const icon = TASK_ICONS[t.status] || TASK_ICONS.pending;
       const color = TASK_COLORS[t.status] || TASK_COLORS.pending;
-      const desc =
-        t.description.length > 55
-          ? t.description.substring(0, 52) + "..."
-          : t.description;
+      const desc = taskLabel(t.description);
       buf += `\x1b[2K  ${C.dim}${connector}${C.reset}  ${color}${icon}${C.reset} ${C.dim}${desc}${C.reset}\n`;
     }
     process.stderr.write(buf);
@@ -473,28 +501,19 @@ class ToolProgress {
   }
 
   _render() {
-    if (this._stopped) return;
+    if (this._stopped || isCovered(this)) return;
     if (!process.stderr.isTTY) return;
-    const pos = BOUNCE_POSITIONS[this.frame % BOUNCE_POSITIONS.length];
-    const phase = getSpinnerPhase(this.message);
-    const track = renderMotionTrack(pos, phase.glyph, phase.color);
-    const motion = getMotionSuffix(this.frame);
-
-    let info = this.message;
-    if (this.count > 0) {
-      info += ` ${C.cyan}${this.count}${C.reset}`;
-      if (this.total) info += `/${this.total}`;
-    }
-    if (this.detail) info += ` ${C.dim}${this.detail}${C.reset}`;
-
-    let elapsed = "";
-    if (this.startTime) {
-      const secs = Math.floor((Date.now() - this.startTime) / 1000);
-      if (secs >= 1) elapsed = ` ${C.dim}${secs}s${C.reset}`;
-    }
-
+    const info = [];
+    if (this.count > 0)
+      info.push(this.total ? `${this.count}/${this.total}` : String(this.count));
+    if (this.detail) info.push(this.detail);
     process.stderr.write(
-      `\x1b[2K\r${phase.color}${phase.accent.toUpperCase()}${C.reset}${motion} ${track} ${C.dim}${info}${C.reset}${elapsed}`,
+      renderStatusLine({
+        text: this.message,
+        frame: this.frame,
+        startTime: this.startTime,
+        info,
+      }),
     );
     this.frame++;
   }
@@ -503,9 +522,10 @@ class ToolProgress {
     this._stopped = false;
     this.startTime = Date.now();
     if (!process.stderr.isTTY) return;
+    claimStatusLine(this);
     process.stderr.write("\x1b[?25l");
     this._render();
-    this.interval = setInterval(() => this._render(), 100);
+    this.interval = setInterval(() => this._render(), FRAME_MS);
   }
 
   /**
@@ -521,6 +541,7 @@ class ToolProgress {
 
   stop() {
     this._stopped = true;
+    releaseStatusLine(this);
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
@@ -557,6 +578,8 @@ function cleanupTerminal() {
 
 module.exports = {
   C,
+  spinnerFrame,
+  renderStatusLine,
   Spinner,
   MultiProgress,
   TaskProgress,

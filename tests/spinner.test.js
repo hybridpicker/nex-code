@@ -91,6 +91,82 @@ describe("spinner.js", () => {
   });
 
   // ─── MultiProgress ──────────────────────────────────────────
+  describe("overlapping status lines", () => {
+    let isTTY;
+    beforeEach(() => {
+      isTTY = process.stderr.isTTY;
+      process.stderr.isTTY = true;
+    });
+    afterEach(() => {
+      process.stderr.isTTY = isTTY;
+    });
+
+    it("draws only the newest line and resumes the older one", () => {
+      const { ToolProgress } = require("../cli/spinner");
+      const drawn = () => writeSpy.mock.calls.map((c) => c[0]).join("");
+      const outer = new Spinner("Outer");
+      const inner = new ToolProgress("grep", "Inner");
+      outer.start();
+      inner.start();
+      writeSpy.mockClear();
+      jest.advanceTimersByTime(100);
+      expect(drawn()).toContain("nner");
+      expect(drawn()).not.toContain("uter");
+      inner.stop();
+      writeSpy.mockClear();
+      jest.advanceTimersByTime(100);
+      expect(drawn()).toContain("uter");
+      outer.stop();
+    });
+  });
+
+  describe("status line", () => {
+    const { renderStatusLine } = require("../cli/spinner");
+    const plain = (text) => text.replace(/\x1b\[[0-9;]*[A-Za-z]|\r/g, "");
+    const at = (secs) => Date.now() - secs * 1000;
+    let columns;
+
+    beforeEach(() => {
+      columns = Object.getOwnPropertyDescriptor(process.stderr, "columns");
+    });
+    afterEach(() => {
+      if (columns) Object.defineProperty(process.stderr, "columns", columns);
+      else delete process.stderr.columns;
+    });
+    const setColumns = (value) =>
+      Object.defineProperty(process.stderr, "columns", { value, configurable: true });
+
+    it("groups step, time and the cancel hint behind the label", () => {
+      setColumns(80);
+      const line = renderStatusLine({ text: "Reasoning (step 3)", frame: 0, startTime: at(12) });
+      expect(plain(line)).toMatch(/^\S Reasoning… \(step 3 · 12s · ctrl\+c to cancel\)$/);
+    });
+
+    it("stays quiet for short waits", () => {
+      setColumns(80);
+      const line = renderStatusLine({ text: "Reading file...", frame: 0, startTime: at(0) });
+      expect(plain(line)).toMatch(/^\S Reading file…$/);
+    });
+
+    it.each([15, 24, 40, 80])("never wraps at %i columns", (width) => {
+      setColumns(width);
+      for (let frame = 0; frame < 60; frame++) {
+        const line = plain(
+          renderStatusLine({ text: `Searching ${"x".repeat(200)} (step 12)`, frame, startTime: at(75) }),
+        );
+        expect([...line].length).toBeLessThan(width);
+      }
+    });
+
+    it("moves the highlight without changing the text", () => {
+      setColumns(80);
+      const lines = Array.from({ length: 30 }, (_, frame) =>
+        plain(renderStatusLine({ text: "Reasoning", frame, startTime: null })).slice(2),
+      );
+      expect(new Set(lines)).toEqual(new Set(["Reasoning…"]));
+    });
+  });
+
   describe("MultiProgress", () => {
     let mp;
 
@@ -848,6 +924,7 @@ describe("spinner.js", () => {
         const output = writeSpy.mock.calls[0][0];
         expect(output).toContain("1/3 done");
         expect(output).toContain("2 failed");
+        expect(output).not.toContain(`${C.green}${C.bold}✔`);
       });
 
       it("renders correct icons for each task status in final render", () => {
