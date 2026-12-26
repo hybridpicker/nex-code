@@ -916,7 +916,7 @@ Known flaw: the prompt of `bug-pricing-drift` and its hidden test contradict
 each other for a first invoice with two equal lines. It cost nex-code and
 Claude Code one run each. Report results with and without this task.
 
-### Rounds 2 to 5 — Fixed and unit-tested, NOT measured live
+### Rounds 2 to 6 — Fixed and unit-tested, NOT measured live
 
 The session limit prevented the before and after runs. Measure these first and
 revert what does not help.
@@ -927,6 +927,7 @@ revert what does not help.
 | 3 | `node -e` was blocked although the system prompt recommends it; the model wrote and removed helper scripts instead | Allow it locally unless it touches environment variables, .env, .ssh or credentials; still blocked over SSH |
 | 4 | `--resume` was ignored with `--task` | Restore the session; only messages of the new run count as its result |
 | 5 | `feat-rate-limit` (glm-5.4) got no edit tools: "if fewer than ... do not count" was taken for a release workflow with a read-only plan phase. The aborted run exited with 0 | Conditions count only when they are about editing, committing or pushing; a stalled implementation exits with 1 |
+| 6 | Same gate as in 5: single words such as "at the start", "dirty", "at most one" or "before changing" also forced the read-only plan phase. 10 ordinary sample requests were all caught | Count only phrases about the workflow itself, such as "worktree is dirty" or "commit and push" |
 
 **Next:** nex-code needs two to three times as many calls as Claude Code with
 the fast model. In 21 open runs (four of them unfinished), 46 of 143 reads were readbacks after an edit
