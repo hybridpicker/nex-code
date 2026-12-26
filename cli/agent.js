@@ -4590,16 +4590,45 @@ function _extractRequiredVerificationCommands(taskText) {
     /\b(npm\s+run\s+lint)\b/i,
     /\b(npm\s+run\s+build)\b/i,
     /\b(npm\s+test)\b/i,
-    /\b(npx\s+jest\b[^\n.]*)/i,
-    /\b(vitest(?:\s+run)?\b[^\n.]*)/i,
-    /\b(pytest\b[^\n.]*)/i,
-    /\b(tsc\b[^\n.]*)/i,
+    /\b(npx\s+jest\b[^\n`]*)/i,
+    /\b(vitest(?:\s+run)?\b[^\n`]*)/i,
+    /\b(pytest\b[^\n`]*)/i,
+    /\b(tsc\b[^\n`]*)/i,
   ];
   for (const pattern of explicitPatterns) {
     const match = text.match(pattern);
-    if (match) commands.push(match[1].trim().replace(/\s+/g, " "));
+    if (match) commands.push(_trimCommandProse(match[1]));
   }
   return [...new Set(commands)];
+}
+
+/**
+ * Cut an unquoted command mention where the sentence continues, so that
+ * "npm test fails. Fix the bug" yields "npm test". The result is executed, so
+ * a bare word counts as an argument only directly after a flag or "--".
+ */
+function _trimCommandProse(mention) {
+  const tokens = String(mention || "").trim().split(/\s+/).filter(Boolean);
+  const runner = (tokens[0] || "").toLowerCase();
+  let baseLength = 1;
+  if (/^(npm|npx|node)$/.test(runner)) baseLength = 2;
+  // Subcommands: "npm run lint", "npx vitest run", "vitest run"
+  if (runner === "npm" && /^run(?:-script)?$/i.test(tokens[1] || "")) baseLength = 3;
+  else if (/^run$/i.test(tokens[baseLength] || "")) baseLength += 1;
+
+  const kept = [];
+  for (const token of tokens) {
+    const bare = token.replace(/[.,;:!?)]+$/, "");
+    const isBase = kept.length < baseLength;
+    const looksLikeArgument = /^-|[/=:]|\.\w|\d/.test(bare);
+    const followsFlag =
+      /^-/.test(kept[kept.length - 1] || "") &&
+      !/^(?:and|or|then|to|so|but|before|after|because|if|when|until|passes|fails|is|must|should|again)$/i.test(bare);
+    if (!bare || !(isBase || looksLikeArgument || followsFlag)) break;
+    kept.push(bare);
+    if (bare !== token) break; // punctuation ends the command
+  }
+  return kept.join(" ");
 }
 
 function _cleanExtractedVerificationCommand(value) {
@@ -4643,7 +4672,9 @@ function _extractExactRequiredVerificationCommands(taskText) {
       /\b(?:npx|npm|node)\s+[A-Za-z0-9_@./:=+-]+(?:\s+[A-Za-z0-9_@./:=+-]+){0,12}/gi,
     ) || [];
   for (const mention of commandMentions.slice(-1)) {
-    const command = _cleanExtractedVerificationCommand(mention);
+    const command = _cleanExtractedVerificationCommand(
+      _trimCommandProse(mention),
+    );
     if (
       command &&
       _isVerificationCommandCall({ fnName: "bash", args: { command } })

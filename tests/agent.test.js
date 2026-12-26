@@ -6896,6 +6896,21 @@ describe("agent.js", () => {
     });
   });
 
+  describe("required commands in prose", () => {
+    it.each([
+      ["npm test fails. Fix the bug, run the test, then summarise.", ["npm test"]],
+      ["Make sure npm run lint passes and nothing else breaks", ["npm run lint"]],
+      ["Fix it so node test.js prints ok", ["node test.js"]],
+      ["Run npx jest tests/a.test.js until it is green.", ["npx jest tests/a.test.js"]],
+      ["Run npx jest --runInBand and report.", ["npx jest --runInBand"]],
+      ["Run npm test -- auth to check", ["npm test -- auth", "npm test"]],
+      ["Fix the bug, pytest tests/test_math.py should pass", ["pytest tests/test_math.py"]],
+      ["pytest fails with an import error", ["pytest"]],
+    ])("%s", (prompt, expected) => {
+      expect(_extractRequiredVerificationCommands(prompt)).toEqual(expected);
+    });
+  });
+
   describe("_inferRelevantTests", () => {
     it("maps modified files to matching tests by basename", async () => {
       const indexEngine = require("../cli/index-engine");
