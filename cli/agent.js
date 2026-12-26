@@ -18,6 +18,7 @@ const {
 const { debugLog, warnLog } = require("./debug");
 const { MilestoneTracker } = require("./milestone");
 const { callStream } = require("./providers/registry");
+const { OLLAMA_ROLES } = require("./providers/ollama-models");
 const { parseToolArgs } = require("./ollama");
 const { executeTool } = require("./tools");
 const { gatherProjectContext } = require("./context");
@@ -722,6 +723,10 @@ function setMaxIterations(n) {
   if (Number.isFinite(n) && n > 0) MAX_ITERATIONS = n;
 }
 
+const HOSTED_TOOL_CALL_BUDGET = 200;
+// Warn about the budget once this share of it is used, never before 30 calls.
+const TOOL_BUDGET_WARN_RATIO = 0.8;
+
 function _getMaxToolCallBudget(providerName = getActiveProviderName()) {
   if (process.env.NEX_DISABLE_TOOL_BUDGET === "1") return Infinity;
   const raw = process.env.NEX_MAX_TOOL_CALLS;
@@ -729,10 +734,12 @@ function _getMaxToolCallBudget(providerName = getActiveProviderName()) {
     const parsed = parseInt(raw, 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
-  // Local Ollama models are the most prone to tool loops under context pressure.
-  // Keep the default tight there, while preserving the existing budget for cloud
-  // and premium providers unless the user opts into a stricter budget.
-  return providerName === "local" ? 5 : 30;
+  // Small local models loop easily under context pressure, so they stay tight.
+  // Hosted models need room: a two-file fix with tests already takes ~30 calls.
+  // Cloud models reached through the local daemon count as hosted.
+  const isLocalModel =
+    providerName === "local" && !/[:-]cloud$/.test(getActiveModelId() || "");
+  return isLocalModel ? 5 : HOSTED_TOOL_CALL_BUDGET;
 }
 
 function _buildToolBudgetFinalPrompt(used, max) {
@@ -966,6 +973,13 @@ const PARALLEL_SAFE = new Set([
 const SEQUENTIAL_ONLY = new Set(["spawn_agents"]);
 const MAX_RATE_LIMIT_RETRIES = 10;
 const MAX_NETWORK_RETRIES = 10;
+const MAX_AUTH_RETRIES = 2;
+
+// Why the last run stopped at the API; headless mode has no visible log for it.
+let _lastApiError = null;
+function getLastApiError() {
+  return _lastApiError;
+}
 const MAX_STALE_RETRIES = 5;
 // Stale thresholds: resolved per-session from model profile (ENV overrides via getModelProfile)
 let STALE_WARN_MS = 60000;
@@ -1694,13 +1708,21 @@ function _looksLikeCommentedOutCode(line) {
     return false;
   }
 
-  return (
-    /^(?:const|let|var|function|class|import|export|return|if|else|for|while|switch|case|try|catch|finally|await|async|def|from|print|console\.|describe\(|it\(|test\(|expect\(|module\.exports|public|private|protected)\b/.test(
-      body,
-    ) ||
-    /^<\/?[A-Za-z][\w:-]*(?:\s|>|\/>)/.test(body) ||
-    /(?:=>|[{};=]|\w+\s*\([^)]*\)\s*(?:\{|;)?$)/.test(body)
-  );
+  // Match whole statements. Words such as "if", "for" or "return" also start
+  // ordinary sentences, and explanations often contain "=" or "name()".
+  return [
+    /[;{}]$/,
+    /=>/,
+    /^(?:export\s+)?(?:const|let|var)\s+[\w$[{]/,
+    /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b.*\(/,
+    /^(?:if|for|while|switch|catch)\s*\(/,
+    /^(?:def|class)\s+\w+.*:$/,
+    /^import\s+(?:[\w.]+$|.*["'])/,
+    /^from\s+[\w.]+\s+import\b/,
+    /^(?:await\s+)?[\w$.]+\([^]*\)$/,
+    /^[\w$.[\]]+\s*[-+*|&]?=\s*[^\s=]+$/,
+    /^<\/?[A-Za-z][\w:-]*(?:\s|>|\/>)/,
+  ].some((statement) => statement.test(body));
 }
 
 function _detectAddedCommentedOutCode(diffText, fallbackPath = "") {
@@ -2536,6 +2558,7 @@ const _sessionGlobFoundFiles = new Set(); // files that appeared in glob results
 const _sessionFileReadCounts = new Map();
 const _sessionFileReadRanges = new Map(); // path → Array<[start, end]> of targeted reads so far
 const _sessionFileEditCounts = new Map();
+const _sessionRepeatedEditCounts = new Map(); // same edit on the same file: a loop, unlike new edits
 const _sessionLastEditFailed = new Map(); // path → number of consecutive edit failures (old_text not found) for that file
 const _sessionReReadBlockShown = new Map(); // track how many times block message was shown per file
 const _sessionToolArgErrorCounts = new Map(); // tool name → cumulative arg-validation error count this session
@@ -2577,7 +2600,7 @@ const _autoCompletedTasks = new Set(); // taskIds auto-completed by file-write m
 let _lastCreationSummary = null; // persists across turns: brief note of what the last creation task produced
 let _commitDetected = false; // true once a successful git commit is detected in bash output
 let _postCommitGitCalls = 0; // count of git status/diff/log calls after commit detected
-let _toolBudgetWarningInjected = false; // true after the 30-call budget warning has been injected
+let _toolBudgetWarningInjected = false; // true after the budget warning has been injected
 let _gitPreflight = null; // { required, ran, ok, command, requiredBranch, branch, dirty, changedFiles, raw }
 let _stickyGitPreflightRequired = false; // sticky per-thread: once required, enforce on follow-ups too
 let _stickyGitRequiredBranch = null; // sticky required branch for gated workflows
@@ -4960,6 +4983,7 @@ async function _transitionPhase(
   _sessionRangeBlockCounts.clear();
   _sessionBashCmdCounts.clear();
   _sessionFileEditCounts.clear();
+  _sessionRepeatedEditCounts.clear();
   _commentedOutCodeNudges.clear();
   _commentedOutCodeSessionBaselines.clear();
   _commentedOutCodeFinalNudges = 0;
@@ -6452,6 +6476,7 @@ function _resetSessionTracking() {
   _sessionFileReadCounts.clear();
   _sessionFileReadRanges.clear();
   _sessionFileEditCounts.clear();
+  _sessionRepeatedEditCounts.clear();
   _sessionLastEditFailed.clear();
   _sessionReReadBlockShown.clear();
   _sessionRangeBlockCounts.clear();
@@ -7022,6 +7047,7 @@ let _turnSilent = false;
  * @param {{ onToken?: Function, onThinkingToken?: Function, onToolStart?: Function, onToolEnd?: Function } | null} [serverHooks]
  */
 async function processInput(userInput, serverHooks = null, opts = {}) {
+  _lastApiError = null;
   _currentToolUserPrompt = typeof userInput === "string" ? userInput : "";
   // Resolve per-model guard profile at session start
   const _profile = getModelProfile(getActiveModelId());
@@ -8463,7 +8489,10 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
           err.message.includes("Unauthorized")
         ) {
           userMessage =
-            "Authentication failed — please check your API key in the .env file";
+            "Authentication failed — please check your API key in the .env file" +
+            (getActiveProviderName() === "ollama"
+              ? ". Create a new key at https://ollama.com/settings/keys, or set NEX_OLLAMA_URL=http://localhost:11434 to use the signed-in Ollama app"
+              : "");
         } else if (
           err.message.includes("403") ||
           err.message.includes("Forbidden")
@@ -8939,6 +8968,7 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
           userMessage =
             "Network request failed — please check your internet connection";
         }
+        _lastApiError = userMessage;
         console.log(`${C.red}  ✗ ${userMessage}${C.reset}`);
 
         // Fatal: the provider returned no usable response object. Retrying is
@@ -9041,9 +9071,9 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
 
         // Network/TLS/server errors — retry with backoff (don't burn iterations)
         // Ollama Cloud has transient 5xx and 401 errors — retry those too.
-        // Gated on provider check + not disabled by NEX_PHASE_ROUTING=0 (unit tests).
+        // NEX_RETRY_SERVER_ERRORS=0 turns this off (unit tests).
         const _isOllamaProvider =
-          process.env.NEX_PHASE_ROUTING !== "0" &&
+          process.env.NEX_RETRY_SERVER_ERRORS !== "0" &&
           (() => {
             try {
               return (
@@ -9054,6 +9084,8 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
               return false;
             }
           })();
+        const isAuthError =
+          err.message.includes("401") || err.message.includes("Unauthorized");
         const isNetworkError =
           err.message.includes("socket disconnected") ||
           err.message.includes("TLS") ||
@@ -9065,8 +9097,8 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
               err.message.includes("502") ||
               err.message.includes("503") ||
               err.message.includes("504") ||
-              err.message.includes("401") ||
-              err.message.includes("Unauthorized"))) ||
+              // A few retries cover transient 401s; a rejected key stays rejected.
+              (isAuthError && networkRetries < MAX_AUTH_RETRIES))) ||
           err.code === "ECONNRESET" ||
           err.code === "ECONNABORTED";
         if (isNetworkError) {
@@ -9496,12 +9528,11 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
           !_hasForcedModelOverride()
         ) {
           const currentModel = getActiveModelId();
-          const strongerModel = "devstral-2:123b";
+          const strongerModel = OLLAMA_ROLES.strong;
           if (
             currentModel &&
-            !currentModel.includes("123b") &&
-            !currentModel.includes("480b") &&
-            !currentModel.includes("1t")
+            getActiveProviderName() === "ollama" &&
+            currentModel !== strongerModel
           ) {
             setActiveModel(`${getActiveProviderName()}:${strongerModel}`);
             _consecutiveNoToolCalls = 0;
@@ -11335,9 +11366,13 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
       }
 
       // ─── Proactive tool-call budget warning ──────────────────────────────────
-      // At 30 tool calls, inject a warning to wrap up. This prevents runaway
-      // verification loops that tank session scores.
-      if (totalToolCalls >= 30 && !_toolBudgetWarningInjected) {
+      // Shortly before the budget ends, ask the model to finish the open work.
+      const toolBudget = _getMaxToolCallBudget(getActiveProviderName());
+      const budgetWarnAt = Math.max(
+        30,
+        Math.floor(toolBudget * TOOL_BUDGET_WARN_RATIO),
+      );
+      if (totalToolCalls >= budgetWarnAt && !_toolBudgetWarningInjected) {
         _toolBudgetWarningInjected = true;
         debugLog(
           `${C.yellow}  ⚠ Tool budget warning: ${totalToolCalls} tool calls used — nudging model to wrap up${C.reset}`,
@@ -11345,11 +11380,9 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
         const budgetWarn = {
           role: "user",
           content:
-            "[SYSTEM] ⚠ You have used " +
-            totalToolCalls +
-            " tool calls. This is approaching the quality threshold (40). " +
-            "Wrap up NOW: write your final summary and stop. Do NOT run additional verification commands (git status, git diff, git log) — " +
-            "your changes are already committed and verified. Further tool calls will hurt session quality.",
+            `[SYSTEM] You have used ${totalToolCalls} of ${toolBudget} tool calls. ` +
+            "Finish the remaining edits, run the required verification once, then write your final summary. " +
+            "If something stays unfinished or unverified, say so.",
         };
         conversationMessages.push(budgetWarn);
         apiMessages.push(budgetWarn);
@@ -11735,6 +11768,8 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
               p.fnName === "read_file" &&
               p.args?.path &&
               _getLoopCount(fileReadCounts, p.args.path) >= 1 &&
+              // Reading a file back after editing it is requested verification.
+              !filesModified.has(p.args.path) &&
               !p.args?.line_start,
           )
           .map((p) => p.args.path.split("/").slice(-2).join("/"));
@@ -11759,7 +11794,10 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
           }
           const pressureMsg = {
             role: "user",
-            content: `[SYSTEM ${urgency}] Context ${Math.round(ctxPct)}% used (${ctxUsage.used}/${ctxUsage.limit} tokens). ${advice}`,
+            content:
+              ctxPct >= 70
+                ? `[SYSTEM ${urgency}] Context ${Math.round(ctxPct)}% used (${ctxUsage.used}/${ctxUsage.limit} tokens). ${advice}`
+                : `[SYSTEM ${urgency}] ${advice}`,
           };
           conversationMessages.push(pressureMsg);
           apiMessages.push(pressureMsg);
@@ -13422,21 +13460,29 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
                 debugLog(`${C.green}  ✓ TODO done: ${todo.file}${C.reset}`);
               }
             }
-            const count = _incLoopCount(fileEditCounts, prep.args.path);
+            _incLoopCount(fileEditCounts, prep.args.path);
+            // Only the very same edit applied again is a loop. Building a file
+            // up in many different edits is normal work.
+            const count = _incLoopCount(
+              _sessionRepeatedEditCounts,
+              JSON.stringify([prep.fnName, prep.args]),
+            );
+            // After an edit, running the same test command again is progress.
+            bashCmdCounts.clear();
             const shortPath = prep.args.path.split("/").slice(-2).join("/");
             if (count === LOOP_WARN_EDITS) {
               debugLog(
-                `${C.yellow}  ⚠ Loop warning: "${shortPath}" edited ${count}× — possible edit loop${C.reset}`,
+                `${C.yellow}  ⚠ Loop warning: "${shortPath}" got the same edit ${count}× — possible edit loop${C.reset}`,
               );
               const loopWarning = {
                 role: "user",
-                content: `[SYSTEM WARNING] "${prep.args.path}" edited ${count}×. One more edit max, then move on.`,
+                content: `[SYSTEM WARNING] The same edit was applied to "${prep.args.path}" ${count}×. Re-read the file and choose a different change.`,
               };
               conversationMessages.push(loopWarning);
               apiMessages.push(loopWarning);
             } else if (count >= LOOP_ABORT_EDITS) {
               debugLog(
-                `${C.red}  ✖ Loop abort: "${shortPath}" edited ${count}× — aborting to prevent runaway loop${C.reset}`,
+                `${C.red}  ✖ Loop abort: "${shortPath}" got the same edit ${count}× — aborting to prevent runaway loop${C.reset}`,
               );
               if (taskProgress) {
                 taskProgress.stop();
@@ -15435,6 +15481,7 @@ function _shouldAutoOrchestrate(autoOrch, complexity, threshold, planModeActive 
 
 module.exports = {
   processInput,
+  getLastApiError,
   clearConversation,
   getConversationLength,
   getConversationMessages,

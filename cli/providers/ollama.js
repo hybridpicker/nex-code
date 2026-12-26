@@ -6,8 +6,19 @@
 const axios = require("axios");
 const http = require("http");
 const https = require("https");
+const { StringDecoder } = require("string_decoder");
 const { BaseProvider, readStreamErrorBody } = require("./base");
-const { ollamaProtocol } = require("./wire-protocols");
+const { ollamaProtocol, repairToolArgs } = require("./wire-protocols");
+const {
+  CONTEXT_128K,
+  CONTEXT_256K,
+  CONTEXT_1M,
+  DEFAULT_CLOUD_CONTEXT,
+  OLLAMA_ROLES,
+  stripCloudSuffix,
+  resolveCloudModel,
+  toDaemonCloudId,
+} = require("./ollama-models");
 
 // Persistent keep-alive agents — reuse TCP connections across all Ollama Cloud requests.
 // Eliminates 50-100ms TLS handshake overhead on every API call.
@@ -22,362 +33,218 @@ const _keepAliveHttps = new https.Agent({
   timeout: 60000,
 });
 
+// Cloud models available on ollama.com. Context windows come from /api/show.
+// Retired models are listed in ollama-models.js, not here.
 const OLLAMA_MODELS = {
-  // Primary: Best coding models for agentic workflows (2026)
-  "qwen3-coder:480b": {
-    id: "qwen3-coder:480b",
-    name: "Qwen3 Coder 480B",
-    maxTokens: 16384,
-    contextWindow: 131072,
-    capability: "agentic",
-    speed: "balanced",
-    quality: 98,
-    recommendedFor: ["coding", "agentic", "refactor"],
-  },
-  "qwen3-coder-next": {
-    id: "qwen3-coder-next",
-    name: "Qwen3 Coder Next",
-    maxTokens: 16384,
-    contextWindow: 262144,
+  "glm-5.3": {
+    id: "glm-5.3",
+    name: "GLM 5.3",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
     capability: "agentic",
     speed: "balanced",
     quality: 97,
-    recommendedFor: ["coding", "agentic", "large-context"],
+    recommendedFor: ["coding", "agentic", "refactor", "scoped-edit", "frontend", "sysadmin", "reasoning", "review"],
   },
-  "devstral-2:123b": {
-    id: "devstral-2:123b",
-    name: "Devstral 2 123B",
-    maxTokens: 16384,
-    contextWindow: 131072,
+  "glm-5.4": {
+    id: "glm-5.4",
+    name: "GLM 5.4",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+    capability: "agentic",
+    speed: "balanced",
+    quality: 95,
+    recommendedFor: ["reasoning", "large-context", "review"],
+  },
+  "glm-5.3-flash": {
+    id: "glm-5.3-flash",
+    name: "GLM 5.3 Flash",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+    capability: "fast-coding",
+    speed: "fast",
+    quality: 90,
+    recommendedFor: ["quick-fix", "fallback"],
+  },
+  "glm-5.2": {
+    id: "glm-5.2",
+    name: "GLM 5.2",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "kimi-k2.7-code": {
+    id: "kimi-k2.7-code",
+    name: "Kimi K2.7 Code",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_256K,
+    capability: "agentic",
+    speed: "balanced",
+    quality: 95,
+    recommendedFor: ["coding", "agentic", "frontend", "sysadmin"],
+  },
+  "kimi-k2.6": {
+    id: "kimi-k2.6",
+    name: "Kimi K2.6",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_256K,
+  },
+  "kimi-k3": {
+    id: "kimi-k3",
+    name: "Kimi K3",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "kimi-k3.1-pro": {
+    id: "kimi-k3.1-pro",
+    name: "Kimi K3.1 Pro",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "ergo": {
+    id: "ergo",
+    name: "Ergo",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+    capability: "agentic",
+    speed: "deliberate",
+    quality: 94,
+    recommendedFor: ["coding", "agentic", "refactor"],
+  },
+  "beam": {
+    id: "beam",
+    name: "Beam",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
     capability: "agentic",
     speed: "balanced",
     quality: 94,
-    recommendedFor: ["coding", "sysadmin", "agentic"],
+    recommendedFor: ["coding", "agentic"],
   },
-  "devstral-small-2:24b": {
-    id: "devstral-small-2:24b",
-    name: "Devstral Small 2 24B",
-    maxTokens: 16384,
-    contextWindow: 131072,
+  "deepseek-v4.1-flash": {
+    id: "deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
     capability: "fast-coding",
     speed: "fast",
-    // Downgraded 82→74: 128K context window causes compactor thrashing and
-    // stall on projects with >50 files or >1000-line templates. Confirmed by
-    // Desktop E2E scoped-edit failure on a 30-module / 1500-line project.
-    quality: 74,
-    recommendedFor: ["quick-fix", "sysadmin", "fallback"],
-  },
-  "minimax-m2.7:cloud": {
-    id: "minimax-m2.7:cloud",
-    name: "MiniMax M2.7 Cloud",
-    maxTokens: 16384,
-    contextWindow: 131072,
-    capability: "general",
-    speed: "balanced",
-    quality: 90,
-    recommendedFor: ["coding", "reasoning"],
-  },
-  // Large general-purpose models
-  "kimi-k2.5": {
-    id: "kimi-k2.5",
-    name: "Kimi K2.5",
-    maxTokens: 16384,
-    contextWindow: 256000,
-    capability: "reasoning",
-    speed: "balanced",
-    quality: 96,
-    recommendedFor: ["reasoning", "large-context", "review"],
-  },
-  "kimi-k2:1t": {
-    id: "kimi-k2:1t",
-    name: "Kimi K2 1T",
-    maxTokens: 16384,
-    contextWindow: 256000,
-    capability: "reasoning",
-    speed: "deliberate",
-    quality: 99,
-    recommendedFor: ["reasoning", "architecture", "review"],
-  },
-  "kimi-k2-thinking": {
-    id: "kimi-k2-thinking",
-    name: "Kimi K2 Thinking",
-    maxTokens: 16384,
-    contextWindow: 256000,
-    capability: "reasoning",
-    speed: "deliberate",
-    quality: 98,
-    recommendedFor: ["reasoning", "debugging", "review"],
-  },
-  "deepseek-v4-pro:cloud": {
-    id: "deepseek-v4-pro:cloud",
-    name: "DeepSeek V4 Pro",
-    maxTokens: 16384,
-    contextWindow: 1048576,
-    capability: "general",
-    speed: "balanced",
-    quality: 96,
-    recommendedFor: ["coding", "reasoning", "review"],
-  },
-  "deepseek-v4-flash:cloud": {
-    id: "deepseek-v4-flash:cloud",
-    name: "DeepSeek V4 Flash",
-    maxTokens: 16384,
-    contextWindow: 1048576,
-    capability: "general",
-    speed: "fast",
-    // 1M context window handles any real project without compactor pressure.
-    // Confirmed 2/2 scoped-edit successes on 30-module / 1500-line project.
     quality: 92,
-    recommendedFor: ["coding", "quick-fix", "scoped-edit", "fallback"],
-  },
-  "deepseek-v3.2": {
-    id: "deepseek-v3.2",
-    name: "DeepSeek V3.2",
-    maxTokens: 16384,
-    contextWindow: 131072,
-    capability: "general",
-    speed: "balanced",
-    quality: 94,
-    recommendedFor: ["coding", "reasoning", "fallback"],
-  },
-  "deepseek-v3.1:671b": {
-    id: "deepseek-v3.1:671b",
-    name: "DeepSeek V3.1 671B",
-    maxTokens: 16384,
-    contextWindow: 131072,
-  },
-  "cogito-2.1:671b": {
-    id: "cogito-2.1:671b",
-    name: "Cogito 2.1 671B",
-    maxTokens: 16384,
-    contextWindow: 131072,
-  },
-  // Qwen3.5 models - Native vision-language models with 256K context
-  "qwen3.5:397b-cloud": {
-    id: "qwen3.5:397b-cloud",
-    name: "Qwen3.5 397B Cloud",
-    maxTokens: 16384,
-    contextWindow: 262144,
-    capability: "vision-language",
-    speed: "balanced",
-    quality: 95,
-    recommendedFor: ["frontend", "vision", "large-context"],
-  },
-  "qwen3.5:397b": {
-    id: "qwen3.5:397b",
-    name: "Qwen3.5 397B",
-    maxTokens: 16384,
-    contextWindow: 262144,
-  },
-  "qwen3.5:122b-a10b": {
-    id: "qwen3.5:122b-a10b",
-    name: "Qwen3.5 122B-A10B",
-    maxTokens: 16384,
-    contextWindow: 262144,
-  },
-  "qwen3.5:35b-a3b": {
-    id: "qwen3.5:35b-a3b",
-    name: "Qwen3.5 35B-A3B",
-    maxTokens: 16384,
-    contextWindow: 262144,
-    capability: "fast-coding",
-    speed: "fast",
-    // Raised 84→88: 262K context (2× 128K models), runs locally for free,
-    // recommended as primary quick-fix / scoped-edit model.
-    quality: 88,
     recommendedFor: ["quick-fix", "scoped-edit", "coding", "fallback"],
   },
-  "qwen3.5:27b": {
-    id: "qwen3.5:27b",
-    name: "Qwen3.5 27B",
-    maxTokens: 16384,
-    contextWindow: 262144,
+  "deepseek-v4-pro": {
+    id: "deepseek-v4-pro",
+    name: "DeepSeek V4 Pro",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+    capability: "general",
+    speed: "balanced",
+    quality: 93,
+    recommendedFor: ["coding", "reasoning", "review"],
   },
-  // Medium models
-  "qwen3-next:80b": {
-    id: "qwen3-next:80b",
-    name: "Qwen3 Next 80B",
-    maxTokens: 16384,
-    contextWindow: 131072,
-    capability: "fast-coding",
-    speed: "fast",
-    quality: 86,
-    recommendedFor: ["quick-fix", "coding"],
+  "deepseek-v4-pro:0813": {
+    id: "deepseek-v4-pro:0813",
+    name: "DeepSeek V4 Pro 0813",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
   },
-  "mistral-large-3:675b": {
-    id: "mistral-large-3:675b",
-    name: "Mistral Large 3 675B",
-    maxTokens: 16384,
-    contextWindow: 131072,
+  "minimax-m3": {
+    id: "minimax-m3",
+    name: "MiniMax M3",
+    maxTokens: 32768,
+    contextWindow: 512000,
+    capability: "general",
+    speed: "balanced",
+    quality: 88,
+    recommendedFor: ["reasoning", "large-context"],
+  },
+  "minimax-m3.1-flash": {
+    id: "minimax-m3.1-flash",
+    name: "MiniMax M3.1 Flash",
+    maxTokens: 32768,
+    contextWindow: 1000000,
   },
   "gpt-oss:120b": {
     id: "gpt-oss:120b",
     name: "GPT-OSS 120B",
-    maxTokens: 16384,
-    contextWindow: 131072,
+    maxTokens: 32768,
+    contextWindow: CONTEXT_128K,
     capability: "open-reasoning",
     speed: "balanced",
-    quality: 88,
-    recommendedFor: ["open-source", "reasoning", "coding"],
+    quality: 84,
+    recommendedFor: ["open-source", "reasoning"],
   },
-  "minimax-m2.5": {
-    id: "minimax-m2.5",
-    name: "MiniMax M2.5",
-    maxTokens: 16384,
-    contextWindow: 131072,
-  },
-  "glm-5:cloud": {
-    id: "glm-5:cloud",
-    name: "GLM 5 Cloud",
-    maxTokens: 16384,
-    contextWindow: 200000,
-  },
-  "glm-5": {
-    id: "glm-5",
-    name: "GLM 5",
-    maxTokens: 16384,
-    contextWindow: 200000,
-  },
-  "glm-4.6": {
-    id: "glm-4.6",
-    name: "GLM 4.6",
-    maxTokens: 16384,
-    contextWindow: 200000,
-  },
-  "glm-4.7": {
-    id: "glm-4.7",
-    name: "GLM 4.7",
-    maxTokens: 16384,
-    contextWindow: 128000,
-  },
-  "nemotron-3-super:cloud": {
-    id: "nemotron-3-super:cloud",
-    name: "Nemotron 3 Super Cloud",
-    maxTokens: 16384,
-    contextWindow: 262144,
-  },
-  // Small / fast models
-  "qwen3.5:9b": {
-    id: "qwen3.5:9b",
-    name: "Qwen3.5 9B",
-    maxTokens: 8192,
-    contextWindow: 262144,
-  },
-  "qwen3.5:4b": {
-    id: "qwen3.5:4b",
-    name: "Qwen3.5 4B",
-    maxTokens: 8192,
-    contextWindow: 262144,
-  },
-  "qwen3.5:2b": {
-    id: "qwen3.5:2b",
-    name: "Qwen3.5 2B",
-    maxTokens: 8192,
-    contextWindow: 262144,
-  },
-  "qwen3.5:0.8b": {
-    id: "qwen3.5:0.8b",
-    name: "Qwen3.5 0.8B",
-    maxTokens: 8192,
-    contextWindow: 262144,
-  },
-  "gemma3:27b": {
-    id: "gemma3:27b",
-    name: "Gemma 3 27B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-  },
-  "gemma3:12b": {
-    id: "gemma3:12b",
-    name: "Gemma 3 12B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-  },
-  "gemma3:4b": {
-    id: "gemma3:4b",
-    name: "Gemma 3 4B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-  },
-  "ministral-3:14b": {
-    id: "ministral-3:14b",
-    name: "Ministral 3 14B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-    capability: "fast-coding",
-    speed: "fast",
-    quality: 78,
-    recommendedFor: ["quick-fix", "fallback"],
-  },
-  "ministral-3:8b": {
-    id: "ministral-3:8b",
-    name: "Ministral 3 8B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-    capability: "fast",
-    speed: "very-fast",
-    quality: 72,
-    recommendedFor: ["quick-fix", "fallback"],
-  },
-  // Gemma 4 family
-  "gemma4:e2b": {
-    id: "gemma4:e2b",
-    name: "Gemma 4 E2B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-  },
-  "gemma4:e4b": {
-    id: "gemma4:e4b",
-    name: "Gemma 4 E4B",
-    maxTokens: 8192,
-    contextWindow: 131072,
-  },
-  "gemma4:26b-a4b": {
-    id: "gemma4:26b-a4b",
-    name: "Gemma 4 26B A4B",
-    maxTokens: 16384,
-    contextWindow: 262144,
+  "gpt-oss:20b": {
+    id: "gpt-oss:20b",
+    name: "GPT-OSS 20B",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_128K,
   },
   "gemma4:31b": {
     id: "gemma4:31b",
     name: "Gemma 4 31B",
-    maxTokens: 16384,
-    contextWindow: 262144,
+    maxTokens: 32768,
+    contextWindow: CONTEXT_256K,
   },
-  "gemma4:31b-cloud": {
-    id: "gemma4:31b-cloud",
-    name: "Gemma 4 31B Cloud",
-    maxTokens: 16384,
-    contextWindow: 262144,
+  "hy4": {
+    id: "hy4",
+    name: "Hy4",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
   },
-  // Special
-  "gemini-3-flash-preview": {
-    id: "gemini-3-flash-preview",
-    name: "Gemini 3 Flash Preview",
-    maxTokens: 16384,
-    contextWindow: 131072,
+  "inkling-2-small": {
+    id: "inkling-2-small",
+    name: "Inkling 2 Small",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "mimo-v2.6-flash": {
+    id: "mimo-v2.6-flash",
+    name: "MiMo V2.6 Flash",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "mimo-v2.6-pro": {
+    id: "mimo-v2.6-pro",
+    name: "MiMo V2.6 Pro",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "mistral-large-4": {
+    id: "mistral-large-4",
+    name: "Mistral Large 4",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "muse-spark-open": {
+    id: "muse-spark-open",
+    name: "Muse Spark Open",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_1M,
+  },
+  "nemotron-3-super": {
+    id: "nemotron-3-super",
+    name: "Nemotron 3 Super",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_256K,
+  },
+  "nemotron-3.5-super": {
+    id: "nemotron-3.5-super",
+    name: "Nemotron 3.5 Super",
+    maxTokens: 32768,
+    contextWindow: CONTEXT_256K,
   },
 };
 
 const OLLAMA_USE_CASES = {
-  // Primary coding: large-context models first — they handle real projects without
-  // compactor thrashing. devstral-small-2:24b removed because 128K context fails on
-  // any project over ~50 files (observed in scoped-edit benchmarks).
-  coding: ["qwen3-coder-next", "deepseek-v4-flash:cloud", "qwen3-coder:480b", "devstral-2:123b", "deepseek-v4-pro:cloud"],
-  agentic: ["qwen3-coder:480b", "qwen3-coder-next", "devstral-2:123b", "deepseek-v4-pro:cloud"],
-  reasoning: ["kimi-k2:1t", "kimi-k2-thinking", "kimi-k2.5"],
-  "large-context": ["qwen3-coder-next", "qwen3.5:397b-cloud", "kimi-k2.5"],
-  frontend: ["qwen3.5:397b-cloud", "qwen3-coder-next", "qwen3-coder:480b"],
-  // Quick-fix / scoped-edit: large-context models now lead because real projects
-  // (30+ files, 1000+ line templates) overflow 128K windows and stall small models.
-  // qwen3.5:35b-a3b has 262K context (2× devstral-small) and runs locally for free.
-  "quick-fix": ["qwen3.5:35b-a3b", "deepseek-v4-flash:cloud", "devstral-small-2:24b", "qwen3-next:80b"],
-  // Scoped-edit: fast models with enough context window for real project file sizes.
-  // devstral-small is excluded because 128K is insufficient for projects with
-  // large template files or many modules — confirmed by Desktop E2E test failure.
-  "scoped-edit": ["qwen3.5:35b-a3b", "deepseek-v4-flash:cloud", "qwen3-coder-next", "qwen3.5:122b-a10b"],
-  fallback: ["qwen3.5:35b-a3b", "deepseek-v4-flash:cloud", "deepseek-v3.2", "devstral-small-2:24b"],
-  "open-source": ["qwen3-coder:480b", "devstral-2:123b", "gpt-oss:120b"],
+  coding: ["glm-5.3", "kimi-k2.7-code", "ergo", "beam", "deepseek-v4.1-flash"],
+  agentic: ["glm-5.3", "kimi-k2.7-code", "ergo", "beam"],
+  reasoning: ["glm-5.3", "glm-5.4", "deepseek-v4-pro"],
+  "large-context": ["glm-5.3", "glm-5.4", "deepseek-v4.1-flash"],
+  frontend: ["glm-5.3", "kimi-k2.7-code"],
+  sysadmin: ["glm-5.3", "kimi-k2.7-code"],
+  "quick-fix": ["deepseek-v4.1-flash", "glm-5.3-flash"],
+  "scoped-edit": ["glm-5.3", "deepseek-v4.1-flash"],
+  fallback: ["deepseek-v4.1-flash", "glm-5.3-flash"],
+  "open-source": ["glm-5.3", "gpt-oss:120b"],
 };
 
 function getOllamaRecommendations(useCase = "coding", limit = 5) {
@@ -406,15 +273,44 @@ class OllamaProvider extends BaseProvider {
   constructor(config = {}) {
     super({
       name: "ollama",
-      baseUrl: config.baseUrl || "https://ollama.com",
+      baseUrl:
+        config.baseUrl || process.env.NEX_OLLAMA_URL || "https://ollama.com",
       models: config.models || OLLAMA_MODELS,
-      defaultModel: config.defaultModel || "qwen3-coder:480b",
+      defaultModel: config.defaultModel || OLLAMA_ROLES.strong,
       ...config,
     });
     this.timeout = config.timeout || 180000;
     this.temperature = config.temperature ?? 0.2;
     this._discovered = false;
     this._showCache = new Map();
+  }
+
+  /**
+   * True when requests go through a local Ollama daemon that is signed in to
+   * ollama.com. The daemon authenticates itself, so no API key is needed.
+   */
+  _usesDaemon() {
+    return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(
+      this.baseUrl,
+    );
+  }
+
+  /** Catalog ID for a model: no cloud suffix, retired IDs replaced. */
+  canonicalModelId(modelId) {
+    if (!modelId || this.models[modelId]) return modelId;
+    const resolved = resolveCloudModel(modelId);
+    const bare = stripCloudSuffix(resolved);
+    return this.models[bare] ? bare : resolved;
+  }
+
+  getModel(modelId) {
+    return this.models[this.canonicalModelId(modelId)] || null;
+  }
+
+  /** Model name to put on the wire. */
+  _requestModelId(modelId) {
+    const id = this.canonicalModelId(modelId);
+    return this._usesDaemon() ? toDaemonCloudId(id) : id;
   }
 
   _parseModelId(name) {
@@ -443,6 +339,12 @@ class OllamaProvider extends BaseProvider {
       if (Number.isFinite(value) && value > 0) return value;
       if (typeof value === "string" && /^\d+$/.test(value)) {
         return parseInt(value, 10);
+      }
+    }
+    // Ollama prefixes the key with the architecture, e.g. "kimi-k2.context_length".
+    for (const [key, value] of Object.entries(meta)) {
+      if (key.endsWith(".context_length") && Number(value) > 0) {
+        return Number(value);
       }
     }
     const nestedKeys = [
@@ -482,7 +384,7 @@ class OllamaProvider extends BaseProvider {
 
   async _mergeDiscoveredModel(rawModel) {
     const name = rawModel?.name || rawModel?.model || "";
-    const id = this._parseModelId(name);
+    const id = stripCloudSuffix(this._parseModelId(name));
     if (!id) return;
     const existing = this.models[id] || {};
     let contextWindow = this._extractContextWindow(rawModel);
@@ -490,7 +392,7 @@ class OllamaProvider extends BaseProvider {
       contextWindow = await this._fetchModelContextWindow(name);
     }
     const fallbackContext =
-      contextWindow || existing.contextWindow || 131072;
+      contextWindow || existing.contextWindow || DEFAULT_CLOUD_CONTEXT;
     this.models[id] = {
       ...existing,
       id,
@@ -545,7 +447,7 @@ class OllamaProvider extends BaseProvider {
   }
 
   isConfigured() {
-    return !!this.getApiKey();
+    return this._usesDaemon() || !!this.getApiKey();
   }
 
   getApiKey() {
@@ -553,6 +455,7 @@ class OllamaProvider extends BaseProvider {
   }
 
   _getHeaders() {
+    if (this._usesDaemon()) return {};
     const key = this.getApiKey();
     if (!key) throw new Error("OLLAMA_API_KEY not set");
     return { Authorization: `Bearer ${key}` };
@@ -576,8 +479,26 @@ class OllamaProvider extends BaseProvider {
         if (msg.tool_call_id) formatted.tool_call_id = msg.tool_call_id;
         return formatted;
       }
+      if (msg.role === "assistant") return this._formatAssistantMessage(msg);
       return msg;
     });
+  }
+
+  // Ollama reads earlier reasoning from `thinking`; any other field name is
+  // ignored, and the model loses its plan between tool calls.
+  _formatAssistantMessage(msg) {
+    const { reasoning_content: thinking, ...formatted } = msg;
+    if (thinking) formatted.thinking = thinking;
+    if (msg.tool_calls) {
+      formatted.tool_calls = msg.tool_calls.map((tc) => ({
+        ...tc,
+        function: {
+          ...tc.function,
+          arguments: repairToolArgs(tc.function?.arguments),
+        },
+      }));
+    }
+    return formatted;
   }
 
   async chat(messages, tools, options = {}) {
@@ -587,7 +508,7 @@ class OllamaProvider extends BaseProvider {
     const maxTokens = options.maxTokens || modelInfo?.maxTokens || 16384;
 
     const body = ollamaProtocol.buildRequestBody({
-      model,
+      model: this._requestModelId(model),
       messages: this._formatMessages(messages),
       tools,
       maxTokens,
@@ -634,7 +555,7 @@ class OllamaProvider extends BaseProvider {
     const onThinkingToken = options.onThinkingToken || (() => {});
 
     const body = ollamaProtocol.buildRequestBody({
-      model,
+      model: this._requestModelId(model),
       messages: this._formatMessages(messages),
       tools,
       maxTokens,
@@ -693,8 +614,10 @@ class OllamaProvider extends BaseProvider {
         );
       }
 
+      // Decode across chunk borders so multi-byte characters stay intact.
+      const decoder = new StringDecoder("utf8");
       response.data.on("data", (chunk) => {
-        const { done, result } = parser.feed(chunk.toString());
+        const { done, result } = parser.feed(decoder.write(chunk));
         if (done) resolve(result);
       });
 

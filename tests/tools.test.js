@@ -4774,6 +4774,35 @@ describe("tools.js", () => {
     });
   });
 
+  describe("bash output of failed commands", () => {
+    const run = (command, extra = {}) =>
+      executeTool("bash", { command, ...extra }, { silent: true, autoConfirm: true });
+
+    it("keeps stdout when the command also writes to stderr", async () => {
+      const result = await run(
+        "echo 'not ok 1 - totals are integer cents'; echo 'npm notice' >&2; exit 1",
+      );
+      expect(result).toContain("EXIT 1");
+      expect(result).toContain("not ok 1 - totals are integer cents");
+      expect(result).toContain("npm notice");
+    });
+
+    it("keeps the end of long output, where summaries are", async () => {
+      const result = await run(
+        "echo FIRST; for i in $(seq 1 3000); do echo filler-$i; done; echo 'fail 2'; exit 1",
+      );
+      expect(result).toContain("FIRST");
+      expect(result).toContain("fail 2");
+      expect(result).toContain("chars omitted");
+    });
+
+    it("says that a command was stopped by the timeout", async () => {
+      const result = await run("sleep 5", { timeout_seconds: 0.2 });
+      expect(result).toContain("EXIT 124");
+      expect(result).toContain("timeout_seconds");
+    });
+  });
+
   // ─── container tools with mocked SSH ──────────────────────────
   describe("container_list with mocked SSH", () => {
     it("lists containers on remote server", async () => {

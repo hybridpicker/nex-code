@@ -270,9 +270,9 @@ async function runScenario(scenario, modelSpec) {
  */
 async function runOrchestratorBenchmark(opts = {}) {
   const models = opts.models || [
-    "kimi-k2.5",
-    "qwen3.5:397b",
-    "minimax-m2.7:cloud",
+    "glm-5.3",
+    "kimi-k2.7-code",
+    "minimax-m3",
   ];
   const onProgress = opts.onProgress || (() => {});
   const allResults = [];

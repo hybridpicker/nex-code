@@ -18,27 +18,29 @@ const {
   getProviderCostMode,
 } = require("../costs");
 
+const { OLLAMA_ROLES, resolveCloudModel } = require("./ollama-models");
+
 // ─── Model Equivalence Map ─────────────────────────────────────
 // Maps models across providers by capability tier (top/strong/fast).
 // Used during fallback to pick an equivalent model on a different provider.
 
 const MODEL_EQUIVALENTS = {
   top: {
-    ollama: "kimi-k2:1t",
+    ollama: OLLAMA_ROLES.reasoning,
     openai: "gpt-4.1",
     deepseek: "deepseek-v4-pro",
     anthropic: "claude-sonnet-4-5",
     gemini: "gemini-2.5-pro",
   },
   strong: {
-    ollama: "qwen3-coder:480b",
+    ollama: OLLAMA_ROLES.strong,
     openai: "gpt-4o",
     deepseek: "deepseek-v4-pro",
     anthropic: "claude-sonnet",
     gemini: "gemini-2.5-flash",
   },
   fast: {
-    ollama: "devstral-small-2:24b",
+    ollama: OLLAMA_ROLES.fast,
     openai: "gpt-4.1-mini",
     deepseek: "deepseek-v4-flash",
     anthropic: "claude-haiku",
@@ -94,6 +96,56 @@ let fallbackChain = [];
 
 // ─── Initialize Default Providers ──────────────────────────────
 
+const _reportedRetirements = new Set();
+
+/**
+ * Let the provider map aliases and retired models to a current ID, and tell
+ * the user once when a configured model no longer exists.
+ */
+function canonicalModelId(provider, modelId) {
+  if (typeof provider?.canonicalModelId !== "function") return modelId;
+  if (
+    resolveCloudModel(modelId) !== modelId &&
+    !_reportedRetirements.has(modelId)
+  ) {
+    _reportedRetirements.add(modelId);
+    process.stderr.write(
+      `  [${modelId} was retired by Ollama, using ${resolveCloudModel(modelId)}]\n`,
+    );
+  }
+  return provider.canonicalModelId(modelId);
+}
+
+/**
+ * Put every tool result directly behind the assistant message that requested
+ * it. The agent loop injects guidance while tools are still being prepared,
+ * which would otherwise separate a call from its result.
+ */
+function groupToolResults(messages) {
+  if (!Array.isArray(messages)) return messages;
+  const out = [];
+  let moved = false;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    out.push(msg);
+    if (msg.role !== "assistant" || !msg.tool_calls?.length) continue;
+    const results = [];
+    const others = [];
+    let j = i + 1;
+    for (; j < messages.length && messages[j].role !== "assistant"; j++) {
+      if (messages[j].role === "tool") {
+        if (others.length > 0) moved = true;
+        results.push(messages[j]);
+      } else {
+        others.push(messages[j]);
+      }
+    }
+    out.push(...results, ...others);
+    i = j - 1;
+  }
+  return moved ? out : messages;
+}
+
 function initDefaults() {
   const wantMock = process.env.NEX_MOCK_PROVIDER === "1";
 
@@ -134,10 +186,13 @@ function initDefaults() {
     fallbackChain = [];
   } else if (providers[defaultProvider]) {
     activeProviderName = defaultProvider;
-    activeModelId = defaultModel || providers[defaultProvider].defaultModel;
+    activeModelId = canonicalModelId(
+      providers[defaultProvider],
+      defaultModel || providers[defaultProvider].defaultModel,
+    );
   } else {
     activeProviderName = "ollama";
-    activeModelId = "kimi-k2.5";
+    activeModelId = OLLAMA_ROLES.strong;
   }
 
   // Initialize fallback chain from env
@@ -247,7 +302,7 @@ function setActiveModel(spec) {
       // - 'ollama': dynamically discovered cloud models not yet in hardcoded list
       if (providerName === "local" || providerName === "ollama") {
         activeProviderName = providerName;
-        activeModelId = modelId;
+        activeModelId = canonicalModelId(providers[activeProviderName], modelId);
         // Invalidate caches on model change
         invalidateCaches();
         return true;
@@ -256,16 +311,20 @@ function setActiveModel(spec) {
     }
 
     activeProviderName = providerName;
-    activeModelId = modelId;
+    activeModelId = canonicalModelId(providers[activeProviderName], modelId);
     // Invalidate caches on model change
     invalidateCaches();
     return true;
   }
 
   // No provider prefix — search in active provider first, then all providers
+  // An exact ID wins over an alias or a retired name of the active provider.
   const active = getActiveProvider();
-  if (active && active.getModel(modelId)) {
-    activeModelId = modelId;
+  const exactOwner = [active, ...Object.values(providers)].find(
+    (p) => p?.models?.[modelId],
+  );
+  if (active && active.getModel(modelId) && (!exactOwner || exactOwner === active)) {
+    activeModelId = canonicalModelId(providers[activeProviderName], modelId);
     // Invalidate caches on model change
     invalidateCaches();
     return true;
@@ -274,7 +333,7 @@ function setActiveModel(spec) {
   for (const [name, provider] of Object.entries(providers)) {
     if (provider.getModel(modelId)) {
       activeProviderName = name;
-      activeModelId = modelId;
+      activeModelId = canonicalModelId(providers[activeProviderName], modelId);
       // Invalidate caches on model change
       invalidateCaches();
       return true;
@@ -552,8 +611,9 @@ async function _tryProviders(callFn) {
  * Falls back to next provider in chain on retryable errors.
  * Skips providers that are over budget.
  */
-async function callStream(messages, tools, options = {}) {
+async function callStream(rawMessages, tools, options = {}) {
   initDefaults();
+  const messages = groupToolResults(rawMessages);
   // Strip provider prefix from model spec (e.g. "ollama:qwen3-coder:480b" → "qwen3-coder:480b")
   // so providers only receive the bare model ID they expect.
   const _rawModel = options.model;
@@ -581,8 +641,9 @@ async function callStream(messages, tools, options = {}) {
  * Falls back to next provider in chain on retryable errors.
  * Skips providers that are over budget.
  */
-async function callChat(messages, tools, options = {}) {
+async function callChat(rawMessages, tools, options = {}) {
   initDefaults();
+  const messages = groupToolResults(rawMessages);
 
   // Direct provider override: skip fallback chain
   if (options.provider) {
@@ -676,6 +737,7 @@ module.exports = {
   recommendModels,
   callStream,
   callChat,
+  groupToolResults,
   getConfiguredProviders,
   setFallbackChain,
   getFallbackChain,

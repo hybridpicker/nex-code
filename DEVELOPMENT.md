@@ -68,11 +68,9 @@ The pre-push smoke gate (`npm run benchmark:gate`) compares the current run agai
 
 ## Phase-Based Routing
 
-Each task runs through plan → implement → verify, each with a different model optimized for that phase. Auto-enabled on Ollama Cloud because the default product path is open-model-first and affordable by default; see `docs/MODEL-SELECTION.md` for details.
+Opt-in with `NEX_PHASE_ROUTING=1`: each task then runs through plan → implement → verify, each with its own model. The default is a single loop with one model; see `docs/MODEL-SELECTION.md` for details.
 
 Key files: `cli/task-router.js` (routing config + phase resolution), `cli/agent.js` (phase state machine + transitions), `cli/benchmark.js` (phase-specific scoring tasks).
-
-Disable: `NEX_PHASE_ROUTING=0`. Force-enable on non-Ollama: `NEX_PHASE_ROUTING=1`.
 
 ## Cost-Aware Provider Workflow
 

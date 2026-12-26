@@ -50,7 +50,7 @@ The goal is not provider abstraction for its own sake. The goal is to make model
 - **CLI-first operation** with low overhead and a workflow that fits existing terminal habits
 - **Open-model-first defaults** for Ollama Cloud, local Ollama, and strong open coding models
 - **Cost visibility** for token usage, provider cost mode, budget warnings, and fallback routing
-- **Phase-based execution** that separates planning, implementation, and verification
+- **Optional phase-based execution** that separates planning, implementation, and verification (`NEX_PHASE_ROUTING=1`)
 - **Multi-provider support** for Ollama Cloud, DeepSeek V4, OpenAI, Anthropic, Gemini, and local Ollama
 - **Tool-integrated execution** across files, shell commands, Git, SSH, Docker, and Kubernetes
 - **Background shells** — dev servers, watchers, and long builds run without timeout via `run_in_background`, polled with `bash_output` and stopped with `kill_shell` while the agent keeps working
@@ -101,13 +101,16 @@ because the overlap check always blocked first.
 - **Desktop E2E**: Clean completion, no loop abort
 - **Test suite**: 3637 tests passing, 5 new regression tests for the deadlock escape
 
-### Recommended Models for Scoped Edits
+### Recommended Models
 
-| Model | Context | Speed | Cost |
-|---|---|---|---|
-| `qwen3.5:35b-a3b` | 262K | fast | free (local) |
-| `deepseek-v4-flash:cloud` | 1M | fast | cloud |
-| `qwen3-coder-next` | 262K | balanced | cloud |
+| Model | Context | Use |
+|---|---|---|
+| `glm-5.3` | 1M | default for coding and planning |
+| `kimi-k2.7-code` | 256K | strong alternative for coding |
+| `deepseek-v4.1-flash` | 1M | fast model for small edits and sub-agents |
+
+Ollama retires cloud models every few months. Retired names in your settings are
+replaced automatically; `cli/providers/ollama-models.js` holds the list.
 
 ## Architecture
 
@@ -159,7 +162,7 @@ The global Desktop launcher can run reproducible headless Desktop scenarios:
 nex-code-app --e2e \
   --open-project /path/to/project \
   --prompt-file /tmp/prompt.txt \
-  --model ollama:deepseek-v4-flash:cloud \
+  --model ollama:deepseek-v4.1-flash \
   --timeout-ms 180000 \
   --json \
   --auto-confirm \
@@ -215,7 +218,10 @@ Typical environment configuration:
 ```env
 OLLAMA_API_KEY=your-key
 DEFAULT_PROVIDER=ollama
-DEFAULT_MODEL=qwen3-coder:480b
+DEFAULT_MODEL=glm-5.3
+
+# Alternative to OLLAMA_API_KEY: use a local Ollama app signed in to ollama.com
+# NEX_OLLAMA_URL=http://localhost:11434
 
 # Optional premium fallbacks:
 DEEPSEEK_API_KEY=your-key

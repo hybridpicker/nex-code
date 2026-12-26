@@ -471,6 +471,36 @@ async function rankLineResults(lines, { query, basePath, outputMode } = {}) {
   return rankedLines;
 }
 
+const DEFAULT_BASH_TIMEOUT_S = 120;
+const MAX_BASH_TIMEOUT_S = 600;
+
+function getBashTimeoutMs(seconds) {
+  const wanted = Number(seconds);
+  const valid = Number.isFinite(wanted) && wanted > 0;
+  return Math.min(valid ? wanted : DEFAULT_BASH_TIMEOUT_S, MAX_BASH_TIMEOUT_S) * 1000;
+}
+
+/** Shorten text in the middle: errors start at the top, summaries end it. */
+function clipMiddle(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  const head = Math.floor(maxChars * 0.4);
+  const tail = maxChars - head;
+  return `${text.slice(0, head)}\n...(${text.length - maxChars} chars omitted)...\n${text.slice(-tail)}`;
+}
+
+/**
+ * Output of a failed command. Test runners report failures on stdout while
+ * npm or node print notices to stderr, so both streams are needed.
+ */
+function formatFailedOutput(err) {
+  const stdout = String(err.stdout || "").trimEnd();
+  const stderr = String(err.stderr || "").trimEnd();
+  if (stdout && stderr) {
+    return `${clipMiddle(stdout, 6000)}\n[stderr]\n${clipMiddle(stderr, 3000)}`;
+  }
+  return clipMiddle(stdout || stderr || String(err.message || ""), 8000);
+}
+
 /**
  * Enrich bash error output with actionable hints.
  * @param {string} errorOutput - Raw stderr/stdout from bash
@@ -918,13 +948,17 @@ const TOOL_DEFINITIONS = [
     function: {
       name: "bash",
       description:
-        "Run shell commands in the project directory. Timeout: 90s (foreground only). Use for tests, installs, git, builds, and compilers. For long-running processes (dev servers, watchers, tailing logs) set run_in_background=true — the command keeps running with no timeout while you continue working; poll it with bash_output and stop it with kill_shell. Do not use for reading/searching files: use read_file, grep, glob, or list_directory instead. Quote paths with spaces. Check exit code; non-zero means failure. Dangerous commands require confirmation.",
+        "Run shell commands in the project directory. Default timeout: 120s (foreground only); raise it with timeout_seconds for slow test suites or builds. Use for tests, installs, git, builds, and compilers. For long-running processes (dev servers, watchers, tailing logs) set run_in_background=true — the command keeps running with no timeout while you continue working; poll it with bash_output and stop it with kill_shell. Do not use for reading/searching files: use read_file, grep, glob, or list_directory instead. Quote paths with spaces. Check exit code; non-zero means failure. Dangerous commands require confirmation.",
       parameters: {
         type: "object",
         properties: {
           command: {
             type: "string",
             description: "The bash command to execute",
+          },
+          timeout_seconds: {
+            type: "number",
+            description: "Foreground timeout in seconds (default 120, max 600).",
           },
           run_in_background: {
             type: "boolean",
@@ -1841,7 +1875,7 @@ const TOOL_DEFINITIONS = [
           model: {
             type: "string",
             description:
-              'Model spec: "provider:model" (e.g. "ollama:devstral-small-2:24b") or just model name',
+              'Model spec: "provider:model" (e.g. "ollama:deepseek-v4.1-flash") or just model name',
           },
         },
         required: ["model"],
@@ -2161,7 +2195,7 @@ const TOOL_DEFINITIONS = [
           model: {
             type: "string",
             description:
-              "Model to use on remote nex-code (e.g. qwen3-coder:480b). Defaults to server default.",
+              "Model to use on remote nex-code (e.g. glm-5.3). Defaults to server default.",
           },
         },
         required: ["server", "task"],
@@ -2803,6 +2837,7 @@ async function _executeToolInner(name, args, options = {}) {
           : `(interactive command exited with code ${result.status})`;
       }
 
+      const timeoutMs = getBashTimeoutMs(args.timeout_seconds);
       const { ToolProgress: BashProgress } = require("../spinner");
       const bProgress = options.silent
         ? null
@@ -2811,17 +2846,17 @@ async function _executeToolInner(name, args, options = {}) {
       try {
         const { stdout, stderr } = await exec(cmd, {
           cwd: safeCwd,
-          timeout: 90000,
+          timeout: timeoutMs,
           maxBuffer: 5 * 1024 * 1024,
         });
         if (bProgress) bProgress.stop();
         return stdout || stderr || "(no output)";
       } catch (e) {
         if (bProgress) bProgress.stop();
-        const rawError = (e.stderr || e.stdout || e.message || "")
-          .toString()
-          .substring(0, 5000);
-        const enriched = enrichBashError(rawError, cmd);
+        const enriched = enrichBashError(formatFailedOutput(e), cmd);
+        if (e.killed && e.signal === "SIGTERM") {
+          return `EXIT 124\n${enriched}\nHINT: Command stopped after ${timeoutMs / 1000}s. Pass a higher timeout_seconds (max ${MAX_BASH_TIMEOUT_S}) or use run_in_background.`;
+        }
         return `EXIT ${e.code || 1}\n${enriched}`;
       }
     }

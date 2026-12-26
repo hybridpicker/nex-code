@@ -45,8 +45,8 @@ describe("providers/registry.js", () => {
       expect(registry.getActiveProviderName()).toBe("ollama");
     });
 
-    it("defaults to qwen3-coder model", () => {
-      expect(registry.getActiveModelId()).toBe("qwen3-coder:480b");
+    it("defaults to the strong cloud model", () => {
+      expect(registry.getActiveModelId()).toBe("glm-5.3");
     });
 
     it("uses DEFAULT_PROVIDER from env", () => {
@@ -69,9 +69,9 @@ describe("providers/registry.js", () => {
 
     it("uses DEFAULT_MODEL from env", () => {
       registry._reset();
-      process.env.DEFAULT_MODEL = "qwen3-coder:480b";
+      process.env.DEFAULT_MODEL = "glm-5.3";
 
-      expect(registry.getActiveModelId()).toBe("qwen3-coder:480b");
+      expect(registry.getActiveModelId()).toBe("glm-5.3");
     });
 
     it("falls back to ollama when DEFAULT_PROVIDER is invalid", () => {
@@ -108,8 +108,8 @@ describe("providers/registry.js", () => {
   describe("getActiveModel()", () => {
     it("returns model with provider info", () => {
       const model = registry.getActiveModel();
-      expect(model.id).toBe("qwen3-coder:480b");
-      expect(model.name).toBe("Qwen3 Coder 480B");
+      expect(model.id).toBe("glm-5.3");
+      expect(model.name).toBe("GLM 5.3");
       expect(model.provider).toBe("ollama");
     });
 
@@ -169,14 +169,14 @@ describe("providers/registry.js", () => {
   // ─── setActiveModel ─────────────────────────────────────────
   describe("setActiveModel()", () => {
     it("sets model with provider prefix", () => {
-      expect(registry.setActiveModel("ollama:qwen3-coder:480b")).toBe(true);
+      expect(registry.setActiveModel("ollama:glm-5.3")).toBe(true);
       expect(registry.getActiveProviderName()).toBe("ollama");
-      expect(registry.getActiveModelId()).toBe("qwen3-coder:480b");
+      expect(registry.getActiveModelId()).toBe("glm-5.3");
     });
 
     it("sets model without prefix (searches active provider)", () => {
-      expect(registry.setActiveModel("qwen3-coder:480b")).toBe(true);
-      expect(registry.getActiveModelId()).toBe("qwen3-coder:480b");
+      expect(registry.setActiveModel("glm-5.3")).toBe(true);
+      expect(registry.getActiveModelId()).toBe("glm-5.3");
     });
 
     it("sets model from different provider (auto-switch)", () => {
@@ -230,7 +230,7 @@ describe("providers/registry.js", () => {
       process.env.OLLAMA_API_KEY = "test-key";
       isolatedRegistry._reset();
 
-      expect(isolatedRegistry.setActiveModel("ollama:kimi-k2.5")).toBe(true);
+      expect(isolatedRegistry.setActiveModel("ollama:kimi-k2.7-code")).toBe(true);
       expect(mockedContextEngine.invalidateTokenRatioCache).toHaveBeenCalled();
       expect(mockedContextEngine.invalidateFitToContextCache).toHaveBeenCalled();
 
@@ -243,8 +243,8 @@ describe("providers/registry.js", () => {
   describe("getModelNames()", () => {
     it("returns all model names across providers", () => {
       const names = registry.getModelNames();
-      expect(names).toContain("kimi-k2.5");
-      expect(names).toContain("qwen3-coder:480b");
+      expect(names).toContain("kimi-k2.7-code");
+      expect(names).toContain("glm-5.3");
       expect(names).toContain("gpt-4o");
       expect(names).toContain("deepseek-v4-flash");
       expect(names).toContain("claude-sonnet");
@@ -275,7 +275,7 @@ describe("providers/registry.js", () => {
       const ollama = list.find((p) => p.provider === "ollama");
       const activeModels = ollama.models.filter((m) => m.active);
       expect(activeModels).toHaveLength(1);
-      expect(activeModels[0].id).toBe("qwen3-coder:480b");
+      expect(activeModels[0].id).toBe("glm-5.3");
     });
 
     it("includes models per provider", () => {
@@ -293,7 +293,7 @@ describe("providers/registry.js", () => {
       const models = registry.listAllModels();
       expect(models.length).toBeGreaterThan(5);
 
-      const ollamaModel = models.find((m) => m.spec === "ollama:kimi-k2.5");
+      const ollamaModel = models.find((m) => m.spec === "ollama:kimi-k2.7-code");
       expect(ollamaModel).toBeDefined();
       expect(ollamaModel.provider).toBe("ollama");
     });
@@ -316,7 +316,7 @@ describe("providers/registry.js", () => {
       const models = registry.recommendModels("agentic", { limit: 3 });
       expect(models).toHaveLength(3);
       expect(models[0].spec).toMatch(/^ollama:/);
-      expect(models.map((m) => m.id)).toContain("qwen3-coder:480b");
+      expect(models.map((m) => m.id)).toContain("glm-5.3");
     });
 
     it("can include unconfigured providers when requested", () => {

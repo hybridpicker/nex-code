@@ -248,13 +248,13 @@ describe("task-router.js", () => {
         {
           name: "ollama",
           models: [
-            { id: "devstral-small-2:24b" },
-            { id: "qwen3-coder:480b" },
+            { id: "deepseek-v4.1-flash" },
+            { id: "glm-5.3" },
           ],
         },
       ]);
-      saveRoutingConfig({ coding: "devstral-small-2:24b" });
-      expect(getModelForCategory("coding")).toBe("qwen3-coder:480b");
+      saveRoutingConfig({ coding: "deepseek-v4.1-flash" });
+      expect(getModelForCategory("coding")).toBe("glm-5.3");
     });
 
     it("falls back to a large-context model when scoped-edit has no route", () => {
@@ -265,18 +265,18 @@ describe("task-router.js", () => {
     });
 
     it("upgrades stale scoped-edit config routes below 256K context", () => {
-      saveRoutingConfig({ "scoped-edit": "devstral-small-2:24b" });
+      saveRoutingConfig({ "scoped-edit": "gpt-oss:120b" });
       const model = getModelForCategory("scoped-edit");
       const { OLLAMA_MODELS } = require("../cli/providers/ollama");
-      expect(model).not.toBe("devstral-small-2:24b");
+      expect(model).not.toBe("gpt-oss:120b");
       expect(OLLAMA_MODELS[model].contextWindow).toBeGreaterThanOrEqual(256000);
     });
 
     it("upgrades stale scoped-edit env routes below 256K context", () => {
-      process.env.NEX_ROUTE_SCOPED_EDIT = "devstral-small-2:24b";
+      process.env.NEX_ROUTE_SCOPED_EDIT = "gpt-oss:120b";
       const model = getModelForCategory("scoped-edit");
       const { OLLAMA_MODELS } = require("../cli/providers/ollama");
-      expect(model).not.toBe("devstral-small-2:24b");
+      expect(model).not.toBe("gpt-oss:120b");
       expect(OLLAMA_MODELS[model].contextWindow).toBeGreaterThanOrEqual(256000);
     });
 
@@ -342,15 +342,15 @@ describe("task-router.js", () => {
 
     it("uses builtin defaults when provider is ollama", () => {
       if (registryMock) registryMock.mockReturnValue("ollama");
-      expect(getModelForPhase("plan", "coding")).toBe("qwen3-coder:480b");
-      expect(getModelForPhase("implement", "coding")).toBe("qwen3-coder:480b");
-      expect(getModelForPhase("verify", "coding")).toBe("devstral-small-2:24b");
+      expect(getModelForPhase("plan", "coding")).toBe("glm-5.3");
+      expect(getModelForPhase("implement", "coding")).toBe("glm-5.3");
+      expect(getModelForPhase("verify", "coding")).toBe("deepseek-v4.1-flash");
     });
 
     it("uses builtin defaults when NEX_PHASE_ROUTING=1", () => {
       process.env.NEX_PHASE_ROUTING = "1";
-      expect(getModelForPhase("plan", "coding")).toBe("qwen3-coder:480b");
-      expect(getModelForPhase("verify", "coding")).toBe("devstral-small-2:24b");
+      expect(getModelForPhase("plan", "coding")).toBe("glm-5.3");
+      expect(getModelForPhase("verify", "coding")).toBe("deepseek-v4.1-flash");
       delete process.env.NEX_PHASE_ROUTING;
     });
 
@@ -380,12 +380,12 @@ describe("task-router.js", () => {
         {
           name: "ollama",
           models: [
-            { id: "devstral-2:123b" },
-            { id: "qwen3-coder:480b" },
+            { id: "kimi-k2.7-code" },
+            { id: "glm-5.3" },
           ],
         },
       ]);
-      expect(getStrongestLoadedCoder()).toBe("qwen3-coder:480b");
+      expect(getStrongestLoadedCoder()).toBe("glm-5.3");
     });
 
     it("escalates from a small model to the next loaded coder", () => {
@@ -393,13 +393,13 @@ describe("task-router.js", () => {
         {
           name: "ollama",
           models: [
-            { id: "devstral-small-2:24b" },
-            { id: "devstral-2:123b" },
+            { id: "deepseek-v4.1-flash" },
+            { id: "kimi-k2.7-code" },
           ],
         },
       ]);
-      expect(getEscalationModel("devstral-small-2:24b")).toBe(
-        "devstral-2:123b",
+      expect(getEscalationModel("deepseek-v4.1-flash")).toBe(
+        "kimi-k2.7-code",
       );
     });
   });
@@ -465,15 +465,15 @@ describe("task-router.js", () => {
       expect(isPhaseRoutingEnabled()).toBe(false);
     });
 
-    it("returns true when phases has entries", () => {
-      if (registryMock) registryMock.mockReturnValue("openai");
+    it("stays off when a benchmark wrote phase models to the config", () => {
+      if (registryMock) registryMock.mockReturnValue("ollama");
       saveRoutingConfig({ phases: { plan: "model-a" } });
-      expect(isPhaseRoutingEnabled()).toBe(true);
+      expect(isPhaseRoutingEnabled()).toBe(false);
     });
 
-    it("auto-enables when provider is ollama", () => {
+    it("is off by default for ollama", () => {
       if (registryMock) registryMock.mockReturnValue("ollama");
-      expect(isPhaseRoutingEnabled()).toBe(true);
+      expect(isPhaseRoutingEnabled()).toBe(false);
     });
 
     it("returns true when NEX_PHASE_ROUTING=1", () => {

@@ -37,16 +37,16 @@ describe("providers/ollama.js", () => {
     });
 
     it("has default models", () => {
-      expect(provider.getModelNames()).toContain("kimi-k2.5");
-      expect(provider.getModelNames()).toContain("qwen3-coder:480b");
-      expect(provider.getModelNames()).toContain("deepseek-v3.2");
-      expect(provider.getModelNames()).toContain("devstral-2:123b");
-      expect(provider.getModelNames()).toContain("minimax-m2.5");
-      expect(provider.getModelNames()).toContain("glm-5");
+      expect(provider.getModelNames()).toContain("kimi-k2.7-code");
+      expect(provider.getModelNames()).toContain("glm-5.3");
+      expect(provider.getModelNames()).toContain("gpt-oss:120b");
+      expect(provider.getModelNames()).toContain("ergo");
+      expect(provider.getModelNames()).toContain("minimax-m3");
+      expect(provider.getModelNames()).toContain("glm-5.4");
     });
 
-    it("defaults to qwen3-coder:480b", () => {
-      expect(provider.defaultModel).toBe("qwen3-coder:480b");
+    it("defaults to glm-5.3", () => {
+      expect(provider.defaultModel).toBe("glm-5.3");
     });
 
     it("allows custom base URL", () => {
@@ -87,34 +87,34 @@ describe("providers/ollama.js", () => {
 
   // ─── OLLAMA_MODELS export ───────────────────────────────────
   describe("OLLAMA_MODELS", () => {
-    it("exports kimi-k2.5 model info", () => {
-      expect(OLLAMA_MODELS["kimi-k2.5"]).toMatchObject({
-        id: "kimi-k2.5",
-        name: "Kimi K2.5",
-        maxTokens: 16384,
+    it("exports kimi-k2.7-code model info", () => {
+      expect(OLLAMA_MODELS["kimi-k2.7-code"]).toMatchObject({
+        id: "kimi-k2.7-code",
+        name: "Kimi K2.7 Code",
+        contextWindow: 262144,
       });
     });
 
-    it("exports qwen3-coder model info", () => {
-      expect(OLLAMA_MODELS["qwen3-coder:480b"]).toMatchObject({
-        id: "qwen3-coder:480b",
-        name: "Qwen3 Coder 480B",
+    it("exports glm-5.3 model info", () => {
+      expect(OLLAMA_MODELS["glm-5.3"]).toMatchObject({
+        id: "glm-5.3",
+        name: "GLM 5.3",
         capability: "agentic",
         recommendedFor: expect.arrayContaining(["coding", "agentic"]),
       });
     });
 
-    it("exports deepseek-v3.2 model info", () => {
-      expect(OLLAMA_MODELS["deepseek-v3.2"]).toMatchObject({
-        id: "deepseek-v3.2",
-        name: "DeepSeek V3.2",
+    it("exports gpt-oss:120b model info", () => {
+      expect(OLLAMA_MODELS["gpt-oss:120b"]).toMatchObject({
+        id: "gpt-oss:120b",
+        name: "GPT-OSS 120B",
       });
     });
 
-    it("exports devstral-2:123b model info", () => {
-      expect(OLLAMA_MODELS["devstral-2:123b"]).toMatchObject({
-        id: "devstral-2:123b",
-        name: "Devstral 2 123B",
+    it("exports ergo model info", () => {
+      expect(OLLAMA_MODELS["ergo"]).toMatchObject({
+        id: "ergo",
+        name: "Ergo",
       });
     });
   });
@@ -122,7 +122,7 @@ describe("providers/ollama.js", () => {
   describe("getOllamaRecommendations()", () => {
     it("recommends strong coding models by default", () => {
       const models = getOllamaRecommendations();
-      expect(models.map((m) => m.id)).toContain("qwen3-coder:480b");
+      expect(models.map((m) => m.id)).toContain("glm-5.3");
       expect(models[0]).toHaveProperty("quality");
     });
 
@@ -150,7 +150,7 @@ describe("providers/ollama.js", () => {
       expect(result.tool_calls).toEqual([]);
       expect(axios.post).toHaveBeenCalledWith(
         "https://ollama.com/api/chat",
-        expect.objectContaining({ stream: false, model: "qwen3-coder:480b" }),
+        expect.objectContaining({ stream: false, model: "glm-5.3" }),
         expect.objectContaining({
           headers: { Authorization: "Bearer test-key-123" },
         }),
@@ -162,10 +162,10 @@ describe("providers/ollama.js", () => {
         data: { message: { content: "Hi" } },
       });
 
-      await provider.chat([], [], { model: "qwen3-coder:480b" });
+      await provider.chat([], [], { model: "glm-5.3" });
       expect(axios.post).toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ model: "qwen3-coder:480b" }),
+        expect.objectContaining({ model: "glm-5.3" }),
         expect.any(Object),
       );
     });
@@ -291,7 +291,7 @@ describe("providers/ollama.js", () => {
       expect(axios.post).toHaveBeenCalledWith(
         "https://ollama.com/api/chat",
         expect.objectContaining({
-          model: "qwen3-coder:480b",
+          model: "glm-5.3",
           messages,
           tools,
           stream: true,
@@ -375,8 +375,8 @@ describe("providers/ollama.js", () => {
       await provider.discoverModels();
 
       // Hardcoded models should still exist
-      expect(provider.getModel("kimi-k2.5")).toBeTruthy();
-      expect(provider.getModel("qwen3-coder:480b")).toBeTruthy();
+      expect(provider.getModel("kimi-k2.7-code")).toBeTruthy();
+      expect(provider.getModel("glm-5.3")).toBeTruthy();
 
       // New models should be added (without :latest suffix)
       expect(provider.getModel("new-model")).toBeTruthy();
@@ -406,16 +406,16 @@ describe("providers/ollama.js", () => {
       const origGet = axios.get;
       axios.get = jest.fn().mockResolvedValueOnce({
         data: {
-          models: [{ name: "kimi-k2.5", model: "kimi-k2.5" }],
+          models: [{ name: "kimi-k2.7-code", model: "kimi-k2.7-code" }],
         },
       });
 
-      const originalModel = { ...provider.getModel("kimi-k2.5") };
+      const originalModel = { ...provider.getModel("kimi-k2.7-code") };
       provider._discovered = false;
       await provider.discoverModels();
 
       // Should keep the original model info, not overwrite
-      expect(provider.getModel("kimi-k2.5")).toEqual(originalModel);
+      expect(provider.getModel("kimi-k2.7-code")).toEqual(originalModel);
 
       axios.get = origGet;
     });
@@ -425,7 +425,7 @@ describe("providers/ollama.js", () => {
       const origPost = axios.post;
       axios.get = jest.fn().mockResolvedValueOnce({
         data: {
-          models: [{ name: "qwen3-coder:480b", model: "qwen3-coder:480b" }],
+          models: [{ name: "glm-5.3", model: "glm-5.3" }],
         },
       });
       axios.post = jest.fn().mockResolvedValueOnce({
@@ -438,7 +438,7 @@ describe("providers/ollama.js", () => {
       provider._discovered = false;
       await provider.discoverModels();
 
-      expect(provider.getModel("qwen3-coder:480b").contextWindow).toBe(262144);
+      expect(provider.getModel("glm-5.3").contextWindow).toBe(262144);
 
       axios.get = origGet;
       axios.post = origPost;
@@ -449,7 +449,7 @@ describe("providers/ollama.js", () => {
       const origPost = axios.post;
       axios.get = jest.fn().mockResolvedValueOnce({
         data: {
-          models: [{ name: "deepseek-v3.2", model: "deepseek-v3.2" }],
+          models: [{ name: "gpt-oss:120b", model: "gpt-oss:120b" }],
         },
       });
       axios.post = jest.fn().mockResolvedValueOnce({
@@ -459,7 +459,7 @@ describe("providers/ollama.js", () => {
       provider._discovered = false;
       await provider.discoverModels();
 
-      expect(provider.getModel("deepseek-v3.2").contextWindow).toBe(131072);
+      expect(provider.getModel("gpt-oss:120b").contextWindow).toBe(131072);
 
       axios.get = origGet;
       axios.post = origPost;

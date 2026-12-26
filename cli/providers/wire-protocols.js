@@ -576,6 +576,7 @@ module.exports = {
   OpenAICompatibleProtocol,
   AnthropicProtocol,
   OllamaChatProtocol,
+  repairToolArgs,
   // Stream parsers
   OpenAIStreamParser,
   AnthropicStreamParser,

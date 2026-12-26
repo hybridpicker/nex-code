@@ -7,6 +7,8 @@
 
 const path = require("path");
 
+const { DEFAULT_CLOUD_CONTEXT } = require("./providers/ollama-models");
+
 function getActiveModel() {
   return require("./providers/registry").getActiveModel();
 }
@@ -229,7 +231,10 @@ function estimateToolsTokens(tools) {
  */
 function getContextWindow() {
   const model = getActiveModel();
-  return model?.contextWindow || 32768;
+  if (model?.contextWindow) return model.contextWindow;
+  // Every Ollama Cloud model offers at least this much; assuming less makes the
+  // agent compress away files the model has just read.
+  return model?.provider === "ollama" ? DEFAULT_CLOUD_CONTEXT : 32768;
 }
 
 /**

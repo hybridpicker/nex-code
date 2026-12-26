@@ -9,12 +9,16 @@ nex-code uses a two-tier model architecture for multi-agent orchestration:
 
 ## Current Best Models
 
-| Role         | Model                  | Score  | Context | Latency |
-| ------------ | ---------------------- | ------ | ------- | ------- |
-| Orchestrator | `kimi-k2.5`            | --     | 262K    | 2.8s    |
-| Worker       | `devstral-2:123b`      | 84/100 | 131K    | 1.5s    |
-| Worker Heavy | `qwen3-coder:480b`     | 79/100 | 131K    | 2.9s    |
-| Worker Fast  | `devstral-small-2:24b` | 73/100 | 131K    | 1.0s    |
+| Role         | Model                 | Context |
+| ------------ | --------------------- | ------- |
+| Orchestrator | `glm-5.3`             | 1M      |
+| Worker       | `glm-5.3`             | 1M      |
+| Fast         | `deepseek-v4.1-flash` | 1M      |
+
+The defaults per role live in `cli/providers/ollama-models.js` (`OLLAMA_ROLES`). The same
+file maps retired cloud models to their replacements, so old settings keep working. When
+Ollama announces a [retirement](https://docs.ollama.com/cloud/model-lifecycle), move the
+model from the catalog in `cli/providers/ollama.js` to that list.
 
 Run `/bench-orchestrator` to get up-to-date orchestrator scores.
 Run `/benchmark` to get up-to-date worker (tool calling) scores.
@@ -27,7 +31,7 @@ Priority order:
 
 1. `--orchestrator-model` CLI flag
 2. `NEX_ORCHESTRATOR_MODEL` environment variable
-3. Default: `kimi-k2.5`
+3. Default: `glm-5.3`
 
 ### Workers (sub-agents)
 
@@ -46,13 +50,13 @@ Task classification:
 
 ## Phase-Based Routing
 
-On Ollama Cloud, nex-code automatically runs each task through plan → implement → verify, each with a different model optimized for that phase:
+By default one model plans, edits and verifies in a single loop. With `NEX_PHASE_ROUTING=1`, each task runs through plan → implement → verify, each with its own model:
 
 | Phase         | Budget | Tools           | Default model           | Strength needed            |
 | ------------- | ------ | --------------- | ----------------------- | -------------------------- |
-| **Plan**      | 10     | read-only       | `qwen3-coder:480b`     | Large context, reasoning   |
-| **Implement** | 35     | full            | active model (default)  | Precise tool-calling       |
-| **Verify**    | 8      | read + bash     | `devstral-small-2:24b` | Fast test/lint execution   |
+| **Plan**      | 10     | read-only       | `glm-5.3`              | Large context, reasoning   |
+| **Implement** | 35     | full            | `glm-5.3`               | Precise tool-calling       |
+| **Verify**    | 8      | read + bash     | `deepseek-v4.1-flash`  | Fast test/lint execution   |
 
 ### Phase Transitions
 
@@ -63,14 +67,14 @@ On Ollama Cloud, nex-code automatically runs each task through plan → implemen
 
 ### Configuration
 
-Phase routing activates automatically on Ollama Cloud. Override via `~/.nex-code/model-routing.json`:
+Choose the models per phase in `~/.nex-code/model-routing.json`:
 
 ```json
 {
   "phases": {
-    "plan": "kimi-k2:1t",
-    "implement": "devstral-2:123b",
-    "verify": "qwen3-coder-next"
+    "plan": "glm-5.3",
+    "implement": "kimi-k2.7-code",
+    "verify": "deepseek-v4.1-flash"
   },
   "phaseBudgets": {
     "plan": 10,
@@ -80,9 +84,7 @@ Phase routing activates automatically on Ollama Cloud. Override via `~/.nex-code
 }
 ```
 
-Or via environment:
-- `NEX_PHASE_ROUTING=0` — disable phase routing entirely
-- `NEX_PHASE_ROUTING=1` — force-enable on non-Ollama providers
+These entries only select models. Phase routing itself stays off until `NEX_PHASE_ROUTING=1` is set.
 
 ## Scoped-Edit Routing
 
@@ -107,28 +109,20 @@ at least 256K context. The router applies two layers of protection:
 
 | Category | Default (no config) | Fallback (env/config has 128K model) |
 |---|---|---|
-| `scoped-edit` | `qwen3-coder-next` (262K) | `qwen3-coder-next` (262K) |
-| `quick-fix` | `qwen3.5:35b-a3b` | `deepseek-v4-flash:cloud` |
-| `coding` | `qwen3-coder-next` (262K) | `deepseek-v4-flash:cloud` |
-
-### Quality Score Recalibration (v0.5.33+)
-
-| Model | Old | New | Reason |
-|---|---|---|---|
-| `devstral-small-2:24b` | 82 | **74** | 128K stalls on >50-file projects |
-| `qwen3.5:35b-a3b` | 84 | **88** | 262K context, free local |
-| `deepseek-v4-flash:cloud` | 90 | **92** | 1M context, proven 3/3 scoped-edit passes |
+| `scoped-edit` | `glm-5.3` | `deepseek-v4.1-flash` or `glm-5.3` |
+| `quick-fix` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` |
+| `coding` | `glm-5.3` | `glm-5.3` |
 
 ## Environment Variables
 
 ```bash
 # In ~/.nex-code/models.env
-NEX_ORCHESTRATOR_MODEL=kimi-k2.5
-NEX_HEAVY_MODEL=qwen3-coder:480b
-NEX_STANDARD_MODEL=devstral-2:123b
-NEX_FAST_MODEL=qwen3.5:35b-a3b
-NEX_ROUTE_SCOPED_EDIT=deepseek-v4-flash:cloud
-NEX_PHASE_ROUTING=1    # force-enable (auto on Ollama Cloud)
+NEX_ORCHESTRATOR_MODEL=glm-5.3
+NEX_HEAVY_MODEL=glm-5.3
+NEX_STANDARD_MODEL=kimi-k2.7-code
+NEX_FAST_MODEL=deepseek-v4.1-flash
+NEX_ROUTE_SCOPED_EDIT=glm-5.3
+NEX_PHASE_ROUTING=1    # enable phase routing (off by default)
 ```
 
 ## Per-Model Briefings

@@ -8,12 +8,7 @@
 const registry = require("./providers/registry");
 
 const MODELS = {
-  "kimi-k2.5": { id: "kimi-k2.5", name: "Kimi K2.5", max_tokens: 16384 },
-  "qwen3-coder:480b": {
-    id: "qwen3-coder:480b",
-    name: "Qwen3 Coder 480B",
-    max_tokens: 16384,
-  },
+  "glm-5.3": { id: "glm-5.3", name: "GLM 5.3", max_tokens: 32768 },
 };
 
 function getActiveModel() {

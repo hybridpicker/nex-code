@@ -163,7 +163,7 @@ async function runSetupWizard({ rl: replRL = null, force = false } = {}) {
       : await ask("Ollama host", "http://localhost:11434");
     const model = await ask(
       "Default model",
-      cloudKey ? "qwen3-coder:480b" : "qwen3-coder",
+      cloudKey ? "glm-5.3" : "qwen3-coder",
     );
     envLines.push(
       "DEFAULT_PROVIDER=ollama",

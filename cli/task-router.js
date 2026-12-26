@@ -14,6 +14,7 @@
 const os = require("os");
 const path = require("path");
 const fs = require("fs");
+const { OLLAMA_ROLES, resolveCloudModel } = require("./providers/ollama-models");
 
 const ROUTING_CONFIG_PATH = path.join(
   os.homedir(),
@@ -116,22 +117,19 @@ const IMPLEMENTATION_CATEGORIES = new Set([
   "scoped-edit",
 ]);
 const STRONG_CODER_PREFERENCE = [
-  "qwen3-coder:480b-cloud",
-  "qwen3-coder:480b",
-  "qwen3-coder-next",
-  "devstral-2:123b-cloud",
-  "devstral-2:123b",
-  "deepseek-v4-pro:cloud",
+  OLLAMA_ROLES.strong,
+  "kimi-k2.7-code",
+  "ergo",
+  "beam",
+  "kimi-k3.1-pro",
+  "deepseek-v4-pro",
+  "deepseek-v4-pro:0813",
 ];
 const ESCALATION_LADDER = [
-  "devstral-small-2:24b",
-  "deepseek-v4-flash:cloud",
-  "qwen3.5:35b-a3b",
-  "devstral-2:123b",
-  "devstral-2:123b-cloud",
-  "qwen3-coder-next",
-  "qwen3-coder:480b",
-  "qwen3-coder:480b-cloud",
+  OLLAMA_ROLES.fast,
+  "glm-5.3-flash",
+  "kimi-k2.7-code",
+  OLLAMA_ROLES.strong,
 ];
 
 // ─── Detection ────────────────────────────────────────────────────────────────
@@ -328,7 +326,7 @@ function _configModelNeedsContextUpgrade(modelId, categoryId) {
   if (categoryId !== "scoped-edit") return false;
   try {
     const { OLLAMA_MODELS } = require("./providers/ollama");
-    const info = OLLAMA_MODELS[modelId];
+    const info = OLLAMA_MODELS[_stripCloudAlias(resolveCloudModel(modelId))];
     return !info || (info.contextWindow || 131072) < SCOPED_EDIT_MIN_CONTEXT;
   } catch {
     return false;
@@ -342,15 +340,11 @@ const DEFAULT_PHASE_BUDGETS = { explore: 10, plan: 10, implement: 35, verify: 8 
 // Built-in phase defaults for Ollama Cloud users who haven't run a benchmark yet.
 // These activate automatically when provider is "ollama". Users can override via
 // config or by running /benchmark which auto-populates the phases section.
-// Thinking-model support: kimi-k2-thinking provides structured chain-of-thought
-// before final output, ideal for plan/verify phases where correctness > speed.
 const BUILTIN_PHASE_DEFAULTS = {
-  explore: "devstral-small-2:24b", // fast, low-reasoning, high-throughput search
-  plan: "qwen3-coder:480b",       // 256K context, strong reasoning
-  implement: "qwen3-coder:480b",   // implementation gets a strong coder by default
-  verify: "devstral-small-2:24b",  // fast, good enough for test/lint checks
-  // Optional thinking-model overrides (set NEX_PHASE_PLAN_MODEL=kimi-k2-thinking to use):
-  // plan: "kimi-k2-thinking" — reasoning model for complex planning tasks
+  explore: OLLAMA_ROLES.fast,
+  plan: OLLAMA_ROLES.reasoning,
+  implement: OLLAMA_ROLES.strong,
+  verify: OLLAMA_ROLES.fast,
 };
 
 // Built-in phase defaults for DeepSeek users. DeepSeek V4 Pro handles deep
@@ -424,13 +418,16 @@ function getPhaseBudget(phase) {
 }
 
 /**
- * Check whether phase-based routing is enabled.
- * True when: explicit config has phases, OR provider is ollama (auto-enable), OR env var set.
- * Disable with NEX_PHASE_ROUTING=0.
+ * Check whether phase-based routing is enabled. Opt-in: NEX_PHASE_ROUTING=1.
+ *
+ * Current models plan, edit and verify in one loop. Separate phases take the
+ * shell away while planning and repeat finished checks, which doubled the run
+ * time in comparisons. A "phases" entry in the routing config only selects the
+ * models; benchmarks write it automatically, so it does not count as opt-in.
  * @returns {boolean}
  */
 function isPhaseRoutingEnabled() {
-  if (process.env.NEX_PHASE_ROUTING === "0") return false;
+  if (process.env.NEX_PHASE_ROUTING !== "1") return false;
   if (process.env.NEX_FORCE_MODEL) return false;
   return _resolvePhaseConfig() !== null;
 }

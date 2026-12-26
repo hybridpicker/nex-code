@@ -79,12 +79,12 @@ afterEach(() => {
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 describe("constants", () => {
-  test("DEFAULT_ORCHESTRATOR_MODEL is kimi-k2.5", () => {
-    expect(DEFAULT_ORCHESTRATOR_MODEL).toBe("kimi-k2.5");
+  test("DEFAULT_ORCHESTRATOR_MODEL is a current model", () => {
+    expect(DEFAULT_ORCHESTRATOR_MODEL).toBe("glm-5.3");
   });
 
-  test("DEFAULT_WORKER_MODEL is devstral-2:123b", () => {
-    expect(DEFAULT_WORKER_MODEL).toBe("devstral-2:123b");
+  test("DEFAULT_WORKER_MODEL is a current model", () => {
+    expect(DEFAULT_WORKER_MODEL).toBe("glm-5.3");
   });
 
   test("DEFAULT_MAX_PARALLEL is configurable via NEX_MAX_PARALLEL (default 4)", () => {

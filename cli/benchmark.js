@@ -1070,18 +1070,19 @@ const IMPLEMENT_TASKS = [
 
 const ALL_TASKS = [...TASKS, ...PHASE_TASKS, ...IMPLEMENT_TASKS];
 
+const { OLLAMA_MODELS } = require("./providers/ollama");
+const { resolveCloudModel } = require("./providers/ollama-models");
+
 // Hardcoded seed list — used only when no benchmark-results.json exists yet.
 // After the first /benchmark --all run this list is superseded by saved results.
 const _DEFAULT_MODELS_SEED = [
-  // Large-context models lead — 128K-only models stall on real projects
-  "deepseek-v4-flash:cloud",    // 1M context, fast, proven scoped-edit (2/2)
-  "qwen3.5:35b-a3b",            // 262K context, fast, free local
-  "qwen3-coder-next",           // 262K context, agentic
-  "devstral-2:123b",            // 128K, strong coding
-  "kimi-k2.5",                  // 256K, strong reasoning
-  "qwen3-coder:480b",           // 128K, agentic specialist
-  "minimax-m2.7:cloud",         // 128K, balanced
-  "kimi-k2:1t",                 // 256K, top reasoning
+  "glm-5.3",
+  "kimi-k2.7-code",
+  "ergo",
+  "beam",
+  "deepseek-v4.1-flash",
+  "glm-5.3-flash",
+  "deepseek-v4-pro",
 ];
 
 /**
@@ -1103,6 +1104,7 @@ function _loadDefaultModels() {
     if (!Array.isArray(saved) || saved.length === 0) return _DEFAULT_MODELS_SEED;
     return saved
       .filter((r) => typeof r.score === "number" && r.score >= MIN_SCORE)
+      .filter((r) => resolveCloudModel(r.model) === r.model)
       .sort((a, b) => b.score - a.score)
       .slice(0, MAX_MODELS)
       .map((r) => r.model);
@@ -1114,9 +1116,7 @@ function _loadDefaultModels() {
 const DEFAULT_MODELS = _loadDefaultModels();
 
 // QUICK_MODELS: top 3 from DEFAULT_MODELS prioritizing large-context fast models.
-// devstral-2:123b removed because 128K stalls on real projects (>50 files).
-// qwen3.5:35b-a3b and deepseek-v4-flash:cloud have 2-8× more context window.
-const _QUICK_SEED = ["qwen3.5:35b-a3b", "deepseek-v4-flash:cloud", "minimax-m2.7:cloud"];
+const _QUICK_SEED = ["deepseek-v4.1-flash", "glm-5.3-flash", "glm-5.3"];
 const QUICK_MODELS = (() => {
   // Pick top 3 from DEFAULT_MODELS that overlap with seed, else use full top-3
   const top3 = DEFAULT_MODELS.slice(0, 3);
@@ -1292,19 +1292,9 @@ const CATEGORY_ROUTE_KEY = {
 // Context window sizes for benchmarked models — used to apply a bonus during
 // category scoring. Models with ≥256K context handle real projects without
 // compactor thrashing; 128K models stall on projects with >50 files.
-const MODEL_CONTEXT_WINDOW = {
-  "deepseek-v4-flash:cloud": 1048576,
-  "deepseek-v4-pro:cloud": 1048576,
-  "qwen3.5:35b-a3b": 262144,
-  "qwen3.5:122b-a10b": 262144,
-  "qwen3.5:397b-cloud": 262144,
-  "qwen3.5:27b": 262144,
-  "qwen3-coder-next": 262144,
-  "kimi-k2:1t": 256000,
-  "kimi-k2.5": 256000,
-  "kimi-k2-thinking": 256000,
-  // Everything not listed defaults to 131072 (128K)
-};
+const MODEL_CONTEXT_WINDOW = Object.fromEntries(
+  Object.values(OLLAMA_MODELS).map((m) => [m.id, m.contextWindow]),
+);
 
 function buildSummary(modelResults) {
   return Object.entries(modelResults)

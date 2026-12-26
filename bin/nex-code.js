@@ -53,7 +53,7 @@ Options:
                            for f in a.js b.js; do nex-code --scope "$f" --task "..." --auto; done
   --orchestrate            Use multi-agent orchestrator (with --task)
   --no-auto-orchestrate    Disable auto-orchestration for multi-goal prompts (on by default)
-  --orchestrator-model <m> Model for orchestrator (default: kimi-k2.5)
+  --orchestrator-model <m> Model for orchestrator (default: glm-5.3)
   --resume                 Resume last session (explicit only — no auto-resume)
   --debug                  Show internal diagnostic messages (compression, loop detection, guards)
   --json                   Output result as JSON (for CI parsing)
@@ -153,7 +153,7 @@ if (flatrateMode) {
   if (!process.env.NEX_MAX_CHAT_RETRIES) process.env.NEX_MAX_CHAT_RETRIES = "5";
   // Prefer other Ollama Cloud models before falling back to external providers
   if (!process.env.OLLAMA_FALLBACK_CHAIN) {
-    process.env.OLLAMA_FALLBACK_CHAIN = "ministral-3:8b,qwen3-vl:235b-instruct,devstral-small-2:24b";
+    process.env.OLLAMA_FALLBACK_CHAIN = "deepseek-v4.1-flash,glm-5.3-flash";
   }
   if (!jsonMode) {
     process.stderr.write(
@@ -907,14 +907,15 @@ async function runHeadlessTask(task) {
     const { setMaxIterations } = require("../cli/agent");
     setMaxIterations(100);
   }
-  // In headless mode, default to a fast model unless --model (or --gemini)
+  // In headless mode, default to the strong model unless --model (or --gemini)
   // was explicitly set — both count as an explicit choice the user made.
   const hasExplicitModel = args.includes("--model") || geminiMode;
   if (!hasExplicitModel) {
     const { setActiveModel } = require("../cli/providers/registry");
-    const fastHeadlessModel =
-      process.env.HEADLESS_MODEL || "devstral-2:123b";
-    setActiveModel(fastHeadlessModel);
+    const headlessModel =
+      process.env.HEADLESS_MODEL ||
+      require("../cli/providers/ollama-models").OLLAMA_ROLES.strong;
+    setActiveModel(headlessModel);
   }
   const autoOrchestrate = !args.includes("--no-auto-orchestrate") &&
     process.env.NEX_AUTO_ORCHESTRATE !== "false";
@@ -1050,9 +1051,12 @@ async function runHeadlessTask(task) {
         return;
       }
       const writeCount = countWriteToolCalls(msgs);
-      const errorMessage = writeCount > 0
-        ? "Headless run modified files but ended without a final assistant response. Stopping to avoid a false success."
-        : "Headless run ended without a final assistant response. Stopping to avoid a false success.";
+      const apiError = require("../cli/agent").getLastApiError?.();
+      const errorMessage =
+        (writeCount > 0
+          ? "Headless run modified files but ended without a final assistant response. Stopping to avoid a false success."
+          : "Headless run ended without a final assistant response. Stopping to avoid a false success.") +
+        (apiError ? `\nReason: ${apiError}` : "");
 
       if (!jsonModeState) {
         if (plainModeState) plainModeState.restore();

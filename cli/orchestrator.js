@@ -17,20 +17,21 @@ const {
 } = require("./providers/registry");
 const { detectCategory, getModelForCategory } = require("./task-router");
 const { MultiProgress, C } = require("./ui");
+const { OLLAMA_ROLES } = require("./providers/ollama-models");
 const { getModelBriefing } = require("./model-profiles");
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
 
 const DEFAULT_MAX_PARALLEL = parseInt(process.env.NEX_MAX_PARALLEL || "8", 10);
 const DEFAULT_MAX_SUBTASKS = parseInt(process.env.NEX_MAX_SUBTASKS || "8", 10);
-const DEFAULT_WORKER_MODEL = "devstral-2:123b";
-const DEFAULT_ORCHESTRATOR_MODEL = "kimi-k2.5";
+const DEFAULT_WORKER_MODEL = OLLAMA_ROLES.strong;
+const DEFAULT_ORCHESTRATOR_MODEL = OLLAMA_ROLES.reasoning;
 
 // Provider-specific defaults: resolved dynamically in runOrchestrated()
 const PROVIDER_DEFAULTS = {
   ollama: {
-    orchestrator: "kimi-k2.5",
-    worker: "devstral-2:123b",
+    orchestrator: DEFAULT_ORCHESTRATOR_MODEL,
+    worker: DEFAULT_WORKER_MODEL,
   },
   deepseek: {
     orchestrator: "deepseek-v4-pro",
@@ -368,7 +369,7 @@ function extractJSON(text) {
  * independent tasks that can be executed in parallel by worker agents.
  *
  * @param {string} prompt - The user's complex prompt containing multiple goals
- * @param {string} model - Orchestrator model spec (e.g., 'kimi-k2.5')
+ * @param {string} model - Orchestrator model spec (e.g., 'glm-5.3')
  * @param {{ maxSubTasks?: number }} opts - Options for decomposition
  * @param {number} [opts.maxSubTasks] - Maximum number of sub-tasks to create (default: 4)
  * @returns {Promise<Array<{
@@ -380,7 +381,7 @@ function extractJSON(text) {
  * }>>}
  *
  * @example
- * const tasks = await decompose('Fix bug A, add feature B, update docs', 'kimi-k2.5', {
+ * const tasks = await decompose('Fix bug A, add feature B, update docs', 'glm-5.3', {
  *   maxSubTasks: 4
  * });
  */
@@ -619,8 +620,8 @@ function shouldSuppressCommit(synthesis, subTaskResults) {
  *
  * @param {string} prompt - The user's complex prompt containing multiple goals
  * @param {{
- *   orchestratorModel?: string,     - Model for decomposition/synthesis (e.g., 'kimi-k2.5')
- *   workerModel?: string,           - Model for executing sub-tasks (e.g., 'devstral-2:123b')
+ *   orchestratorModel?: string,     - Model for decomposition/synthesis (e.g., 'glm-5.3')
+ *   workerModel?: string,           - Model for executing sub-tasks (e.g., 'glm-5.3')
  *   maxParallel?: number,          - Maximum parallel workers (default: 3)
  *   maxSubTasks?: number,          - Maximum sub-tasks to create (default: 4)
  *   onProgress?: (status: string) => void, - Progress callback
@@ -633,8 +634,8 @@ function shouldSuppressCommit(synthesis, subTaskResults) {
  *
  * @example
  * const result = await runOrchestrated('Fix bug A, add feature B, update docs', {
- *   orchestratorModel: 'kimi-k2.5',
- *   workerModel: 'devstral-2:123b',
+ *   orchestratorModel: 'glm-5.3',
+ *   workerModel: 'glm-5.3',
  *   maxParallel: 3
  * });
  */

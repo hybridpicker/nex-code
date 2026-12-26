@@ -7,6 +7,19 @@
 // Stale thresholds doubled for Ollama Cloud reliability.
 // Ollama Cloud has variable latency — aggressive abort causes premature task termination.
 // The model gets the time it needs; stale auto-switch falls back to a faster model instead.
+// Current cloud models plan and pace themselves; the caps only stop real loops.
+const CURRENT_AGENTIC_PROFILE = {
+  staleWarn: 120000,
+  staleAbort: 300000,
+  investigationCap: 30,
+  postEditCap: 25,
+  investigationGrace: 10,
+  targetedReadHardCap: 20,
+  phaseTargetedReadHardCap: 20,
+  scrollWarnSections: 6,
+  scrollBlockSections: 10,
+};
+
 const PROFILES = {
   "qwen3-coder:480b": {
     staleWarn: 150000,
@@ -180,6 +193,11 @@ CRITICAL RULES:
 
 CRITICAL: Read a file ONCE, then edit it. Never re-read. Tool results already contain the full file content — use it directly. Read → Fix → Done. No second reads.`,
   },
+  "glm-5": CURRENT_AGENTIC_PROFILE,
+  "kimi-k2.7": CURRENT_AGENTIC_PROFILE,
+  "deepseek-v4.1": CURRENT_AGENTIC_PROFILE,
+  "ergo": CURRENT_AGENTIC_PROFILE,
+  "beam": CURRENT_AGENTIC_PROFILE,
 };
 
 const DEFAULTS = {

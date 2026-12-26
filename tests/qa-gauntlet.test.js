@@ -485,6 +485,7 @@ describeGauntlet("QA gauntlet (sandbox-only)", () => {
     setAutoConfirm(true);
     process.env.NEX_NO_DOTENV = "1";
     process.env.NEX_PHASE_ROUTING = "0";
+    process.env.NEX_RETRY_SERVER_ERRORS = "0";
     process.env.NEX_DISABLE_TOOL_BUDGET = "0";
   });
 

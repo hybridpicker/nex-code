@@ -66,15 +66,11 @@ describe("ollama.js (wrapper)", () => {
 
   // ─── MODELS export ─────────────────────────────────────────
   describe("MODELS", () => {
-    it("has kimi-k2.5 model", () => {
-      expect(MODELS["kimi-k2.5"]).toBeDefined();
-      expect(MODELS["kimi-k2.5"].name).toBe("Kimi K2.5");
-      expect(MODELS["kimi-k2.5"].max_tokens).toBe(16384);
-    });
-
-    it("has qwen3-coder model", () => {
-      expect(MODELS["qwen3-coder:480b"]).toBeDefined();
-      expect(MODELS["qwen3-coder:480b"].name).toBe("Qwen3 Coder 480B");
+    it("lists the default cloud model", () => {
+      expect(MODELS["glm-5.3"]).toMatchObject({
+        name: "GLM 5.3",
+        max_tokens: 32768,
+      });
     });
   });
 

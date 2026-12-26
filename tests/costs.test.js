@@ -38,8 +38,8 @@ describe("costs.js", () => {
     });
 
     it("has zero pricing for ollama models", () => {
-      expect(PRICING.ollama["kimi-k2.5"].input).toBe(0);
-      expect(PRICING.ollama["kimi-k2.5"].output).toBe(0);
+      expect(PRICING.ollama["glm-5.3"].input).toBe(0);
+      expect(PRICING.ollama["glm-5.3"].output).toBe(0);
     });
 
     it("has pricing for gemini models", () => {
@@ -72,10 +72,10 @@ describe("costs.js", () => {
     });
 
     it("has zero pricing for new ollama models", () => {
-      expect(PRICING.ollama["deepseek-v3.2"].input).toBe(0);
+      expect(PRICING.ollama["deepseek-v4.1-flash"].input).toBe(0);
       expect(PRICING.ollama["gpt-oss:120b"].input).toBe(0);
-      expect(PRICING.ollama["minimax-m2.5"].input).toBe(0);
-      expect(PRICING.ollama["devstral-2:123b"].input).toBe(0);
+      expect(PRICING.ollama["minimax-m3"].input).toBe(0);
+      expect(PRICING.ollama["kimi-k2.7-code"].input).toBe(0);
     });
 
     it("has empty pricing for local provider", () => {

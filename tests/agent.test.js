@@ -413,6 +413,7 @@ describe("agent.js", () => {
   beforeEach(() => {
     // Disable phase routing in unit tests — it changes loop flow and breaks single-response mocks
     process.env.NEX_PHASE_ROUTING = "0";
+    process.env.NEX_RETRY_SERVER_ERRORS = "0";
     clearConversation();
     logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     jest.spyOn(process.stdout, "write").mockImplementation(() => {});
@@ -1311,8 +1312,8 @@ describe("agent.js", () => {
     ];
 
     // Tests mock provider as "ollama" but 5xx/401 retry is provider-gated.
-    // In tests the mock returns "ollama" so these would retry — disable phase routing
-    // so the retry logic for 5xx/401 (ollama-only) still triggers the immediate error path.
+    // In tests the mock returns "ollama" so these would retry. NEX_RETRY_SERVER_ERRORS=0
+    // (set in beforeEach) selects the immediate error path instead.
     test.each(cases)('"%s" shows "%s"', async (msg, expected, props) => {
       const err = new Error(msg);
       Object.assign(err, props);
@@ -1321,6 +1322,15 @@ describe("agent.js", () => {
       expect(logOutput()).toContain(expected);
       expect(autoSave).toHaveBeenCalled();
     });
+
+    it("stops with instructions when the Ollama key stays rejected", async () => {
+      process.env.NEX_RETRY_SERVER_ERRORS = "1";
+      callStream.mockRejectedValue(new Error("API Error [HTTP 401]: Unauthorized"));
+      await processInput("test");
+      callStream.mockReset();
+      expect(logOutput()).toContain("Authentication failed");
+      expect(logOutput()).toContain("NEX_OLLAMA_URL");
+    }, 20000);
 
     it('"400 Bad Request" shows error after compress retries exhausted', async () => {
       // 400 handler retries 3 times (contextRetries 0→1→2→3), then falls through.
@@ -4572,6 +4582,17 @@ describe("agent.js", () => {
 
       expect(_looksLikeCommentedOutCode("// const stale = 1;")).toBe(true);
       expect(_looksLikeCommentedOutCode("// Explains behavior.")).toBe(false);
+      for (const prose of [
+        "// 10% off 123801 cents = 111420.9, rounded to 111421",
+        "// if the code is unknown, an Error is thrown",
+        "// return value is in cents",
+        "// Rounds via applyPercent()",
+      ]) {
+        expect(_looksLikeCommentedOutCode(prose)).toBe(false);
+      }
+      for (const code of ["// if (ready) run()", "# x = 5", "// save(item)"]) {
+        expect(_looksLikeCommentedOutCode(code)).toBe(true);
+      }
       expect(_detectAddedCommentedOutCode(diff)).toEqual([
         {
           path: "src/utils/sound.js",
@@ -7063,6 +7084,41 @@ describe("agent.js", () => {
       });
       await processInput("test", { onThinkingToken });
       expect(onThinkingToken).toHaveBeenCalled();
+    });
+
+    it("allows a long edit-and-test cycle for hosted models", async () => {
+      const cycles = 18;
+      for (let i = 0; i < cycles; i++) {
+        mockStream("", [
+          {
+            function: {
+              name: "write_file",
+              arguments: { path: `src/part${i}.js`, content: `// ${i}` },
+            },
+            id: `w${i}`,
+          },
+        ]);
+        mockStream("", [
+          {
+            function: { name: "bash", arguments: { command: "npm test" } },
+            id: `t${i}`,
+          },
+        ]);
+      }
+      mockStream("Finished all parts, the tests pass.", []);
+      executeTool.mockResolvedValue("ok");
+
+      await processInput("build all parts and run npm test after each one");
+
+      const testRuns = executeTool.mock.calls.filter(
+        ([name, args]) => name === "bash" && args.command === "npm test",
+      );
+      expect(testRuns).toHaveLength(cycles);
+      expect(
+        getConversationMessages().some((m) =>
+          String(m.content).includes("already committed and verified"),
+        ),
+      ).toBe(false);
     });
 
     it("forces a final answer when the tool-call budget is reached", async () => {

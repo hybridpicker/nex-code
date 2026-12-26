@@ -88,6 +88,24 @@ describe("headless mode (bin/nex-code.js)", () => {
       expect(last.error).toContain("without a final assistant response");
     });
 
+    it("names the API error that ended the run", () => {
+      const r = runCli(["--auto", "--json", "--task", "Say hello."], {
+        expectError: true,
+        env: {
+          NEX_NO_DOTENV: "1",
+          NEX_OLLAMA_URL: "http://127.0.0.1:1",
+          DEFAULT_PROVIDER: "ollama",
+          HEADLESS_MODEL: "ollama:glm-5.3",
+          NEX_NO_FLATRATE: "1",
+          OLLAMA_API_KEY: "",
+          FALLBACK_CHAIN: "",
+        },
+      });
+      expect(r.exitCode).toBe(1);
+      const last = JSON.parse(r.stdoutStripped.trim().split("\n").at(-1));
+      expect(last.error).toContain("Reason: Connection refused");
+    });
+
     it("exits non-zero when writes occur without a final summary", () => {
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "nex-headless-"));
       const r = runCli(

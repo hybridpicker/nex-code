@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const { T } = require("./theme");
 const { atomicWrite, withFileLockSync } = require("./filelock");
+const { OLLAMA_MODELS } = require("./providers/ollama");
 
 const PRICING = {
   openai: {
@@ -46,21 +47,10 @@ const PRICING = {
     "gemini-2.0-flash": { input: 0.1, output: 0.4 },
     "gemini-2.0-flash-lite": { input: 0.075, output: 0.3 },
   },
-  ollama: {
-    "qwen3-coder:480b": { input: 0, output: 0 },
-    "qwen3-coder-next": { input: 0, output: 0 },
-    "devstral-2:123b": { input: 0, output: 0 },
-    "devstral-small-2:24b": { input: 0, output: 0 },
-    "kimi-k2.5": { input: 0, output: 0 },
-    "kimi-k2:1t": { input: 0, output: 0 },
-    "deepseek-v4-pro:cloud": { input: 0, output: 0 },
-    "deepseek-v4-flash:cloud": { input: 0, output: 0 },
-    "deepseek-v3.2": { input: 0, output: 0 },
-    "minimax-m2.5": { input: 0, output: 0 },
-    "glm-5": { input: 0, output: 0 },
-    "glm-4.7": { input: 0, output: 0 },
-    "gpt-oss:120b": { input: 0, output: 0 },
-  },
+  // Covered by plan credits, so no per-token cost is shown.
+  ollama: Object.fromEntries(
+    Object.keys(OLLAMA_MODELS).map((id) => [id, { input: 0, output: 0 }]),
+  ),
   local: {},
 };
 
