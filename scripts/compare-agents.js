@@ -3,9 +3,9 @@
  * scripts/compare-agents.js — nex-code vs. Claude Code vs. Codex
  *
  * Runs the same tasks with the same Ollama Cloud model and time limit through each
- * agent. Every run gets a fresh workspace and HOME inside a bubblewrap sandbox that
- * hides this repository, so no agent can read the hidden tests. Only hidden tests
- * decide whether a task is solved. Linux only.
+ * agent. Every run gets a fresh workspace and HOME inside a sandbox (bubblewrap on
+ * Linux, sandbox-exec on macOS) that hides this repository, so no agent can read the
+ * hidden tests. Only hidden tests decide whether a task is solved.
  *
  * Usage:
  *   node scripts/compare-agents.js --out <dir> [--reps 3] [--tools nex,claude,codex]
@@ -57,12 +57,54 @@ function findExecutable(name) {
 
 /** The system is read-only, HOME is empty, and only the run folder can be written. */
 function sandboxed(command, { runDir, readable, network = true }) {
+  if (process.platform === "darwin")
+    return [
+      "/usr/bin/sandbox-exec",
+      ["-p", seatbeltProfile({ runDir, readable, network }), ...command],
+    ];
   const args = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   args.push("--tmpfs", "/tmp", "--tmpfs", "/run/user", "--tmpfs", os.homedir());
   for (const dir of readable) args.push("--ro-bind", dir, dir);
   args.push("--bind", runDir, runDir, "--unshare-pid", "--die-with-parent");
   if (!network) args.push("--unshare-net");
   return ["bwrap", [...args, "--", ...command]];
+}
+
+/** macOS counterpart: user files, mounted drives, keychain and other apps are off limits. */
+function seatbeltProfile({ runDir, readable, network }) {
+  const quote = (value) => JSON.stringify(value);
+  const nodeDir = path.dirname(path.dirname(process.execPath));
+  const visible = [runDir, nodeDir, ...readable].map((d) => fs.realpathSync(d));
+  const parents = new Set();
+  for (const dir of visible)
+    for (let d = path.dirname(dir); d !== "/"; d = path.dirname(d))
+      parents.add(d);
+  const subpaths = visible.map((d) => `(subpath ${quote(d)})`).join(" ");
+  const literals = [...parents].map((d) => `(literal ${quote(d)})`).join(" ");
+  // Later rules win
+  return [
+    "(version 1)",
+    "(allow default)",
+    '(deny file-write* (subpath "/"))',
+    `(allow file-write* (subpath ${quote(visible[0])}) (regex #"^/dev/"))`,
+    '(deny file-read* (subpath "/Users") (subpath "/private/tmp") (subpath "/private/var/folders") (regex #"^/Vol"))',
+    `(allow file-read-metadata ${literals})`,
+    `(allow file-read* ${subpaths})`,
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
+    "(deny appleevent-send)",
+    '(deny mach-lookup (global-name-regex #"^com\\.apple\\.(SecurityServer|securityd|pasteboard)"))',
+    "(deny network-outbound (remote unix-socket))",
+    ...(network
+      ? ['(allow network-outbound (literal "/private/var/run/mDNSResponder"))']
+      : [
+          "(deny network*)",
+          '(allow network* (local ip "localhost:*") (remote ip "localhost:*"))',
+          // Hidden tests copy the project here to plant bugs
+          '(allow file-read* file-write* (regex #"^/private/tmp/mutant-"))',
+          '(allow file-read-metadata (literal "/private/tmp"))',
+        ]),
+  ].join("\n");
 }
 
 // ─── Agents ─────────────────────────────────────────────────────
@@ -227,12 +269,23 @@ function execute([file, args], { cwd, env, timeoutMs, onLine }) {
 
 function baseEnv(home) {
   return {
-    PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+    // The macOS stubs in /usr/bin print cache errors inside the sandbox
+    PATH: [
+      path.dirname(process.execPath),
+      ...(process.platform === "darwin"
+        ? ["/Library/Developer/CommandLineTools/usr/bin"]
+        : []),
+      "/usr/bin",
+      "/bin",
+    ].join(":"),
     HOME: home,
     USER: "bench",
     SHELL: "/bin/bash",
     TERM: "dumb",
     LANG: "en_US.UTF-8",
+    ...(process.platform === "darwin"
+      ? { TMPDIR: home, CLAUDE_CODE_TMPDIR: home }
+      : {}),
     GIT_AUTHOR_NAME: "bench",
     GIT_AUTHOR_EMAIL: "bench@example.invalid",
     GIT_COMMITTER_NAME: "bench",
@@ -488,8 +541,8 @@ function selectTasks() {
 }
 
 async function main() {
-  if (process.platform !== "linux")
-    throw new Error("compare-agents needs Linux with bubblewrap");
+  if (!["linux", "darwin"].includes(process.platform))
+    throw new Error("compare-agents needs Linux or macOS");
   const tasks = selectTasks();
   if (process.argv.includes("--validate"))
     process.exit((await validate(tasks)) ? 1 : 0);
