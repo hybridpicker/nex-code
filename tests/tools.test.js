@@ -69,6 +69,9 @@ const {
 const { confirmFileChange } = require("../cli/diff");
 const { ToolProgress } = require("../cli/spinner");
 
+// Real system commands can exceed Jest's 5 s default on a busy machine
+const SYSTEM_COMMAND_TIMEOUT = 30000;
+
 describe("tools.js", () => {
   let tmpDir;
 
@@ -2555,7 +2558,7 @@ describe("tools.js", () => {
         lines: 5,
       });
       expect(typeof result).toBe("string");
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
 
     it("journalctl with unit and priority", async () => {
       const result = await executeTool("sysadmin", {
@@ -2566,7 +2569,7 @@ describe("tools.js", () => {
         since: "1 hour ago",
       });
       expect(typeof result).toBe("string");
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
   });
 
   // ─── brain_write success paths ──────────────────────────────────
@@ -2850,7 +2853,7 @@ describe("tools.js", () => {
       });
       // Will fail on macOS (no journalctl) but exercises code
       expect(typeof result).toBe("string");
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
 
     it("runs journalctl with since flag", async () => {
       const result = await executeTool("service_logs", {
@@ -2858,7 +2861,7 @@ describe("tools.js", () => {
         since: "1 hour ago",
       });
       expect(typeof result).toBe("string");
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
   });
 
   // ─── container_logs local ─────────────────────────────────────
@@ -3084,7 +3087,7 @@ describe("tools.js", () => {
       const result = await executeTool("sysadmin", { action: "audit" });
       expect(typeof result).toBe("string");
       expect(result.length).toBeGreaterThan(0);
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
   });
 
   // ─── sysadmin ssl_check with cert_path ────────────────────────
@@ -3850,7 +3853,7 @@ describe("tools.js", () => {
         since: "2 hours ago",
       });
       expect(typeof result).toBe("string");
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
 
     it("runs journalctl with unit without .service suffix", async () => {
       const result = await executeTool("sysadmin", {
@@ -3858,7 +3861,7 @@ describe("tools.js", () => {
         unit: "nginx",
       });
       expect(typeof result).toBe("string");
-    });
+    }, SYSTEM_COMMAND_TIMEOUT);
   });
 
   describe("sysadmin unknown action", () => {
