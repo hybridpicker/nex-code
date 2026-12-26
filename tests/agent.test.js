@@ -8112,6 +8112,21 @@ describe("agent.js", () => {
       expect(_shouldSkipPlanPhaseForDirectCreation(prompt)).toBe(false);
     });
 
+    it("treats conditions in ordinary feature requests as requirements, not workflow gates", () => {
+      for (const prompt of [
+        "Add a limit: a request is allowed if fewer than 3 happened in the window. Rejected requests do not count.",
+        "If the list is empty, do not render the header.",
+        "When the timer expires, stop the animation.",
+      ])
+        expect(_hasAutomationOrPreflightGate(prompt)).toBe(false);
+      for (const prompt of [
+        "If verification fails, do not commit anything.",
+        "If the tree has other changes, stop without editing.",
+        "When tests fail, abort and don't push.",
+      ])
+        expect(_hasAutomationOrPreflightGate(prompt)).toBe(true);
+    });
+
     it("still skips planning for one explicit direct file edit", () => {
       expect(
         _shouldSkipPlanPhaseForDirectCreation(

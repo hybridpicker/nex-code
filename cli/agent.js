@@ -2735,7 +2735,9 @@ function _hasAutomationOrPreflightGate(prompt) {
     /\b(work from main|at the start|current branch|git status|worktree|dirty|unrelated changes?|pull\/rebase|before changing|before editing)\b/i.test(
       text,
     ) ||
-    /\b(if|when)\b[\s\S]{0,120}\b(stop|abort|do not|don't|without editing|without committing|without pushing)\b/i.test(
+    // Conditions about editing, committing or pushing. A bare "if ... do not ..."
+    // is a normal feature requirement.
+    /\b(if|when)\b[\s\S]{0,120}\b(without (editing|committing|pushing)|(stop|abort|do not|don't)\b[^.\n]{0,40}\b(commit|push))\b/i.test(
       text,
     ) ||
     /\b(backlog|primary backlog|pick (?:at most )?one|at most one|choose (?:one|a task)|priority order|verification is mandatory|stage only|commit and push|push main|push devel)\b/i.test(
