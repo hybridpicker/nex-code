@@ -967,3 +967,45 @@ after 51 runs.
 **Next:** the first request is about 27,000 tokens by our own estimate, mostly
 fixed rules and 57 tool definitions. Try a shorter prompt and fewer tools in the
 lean loop.
+
+### Round 7 — What the benchmark gate caught
+
+The gate blocked the push (91 points instead of 98). Two regressions came from
+earlier rounds:
+
+- "Execute the changed code once" made the model install a missing package in 4
+  of 6 import-path runs. It now checks the syntax and names the gap instead.
+- `node -e` did not count as a check, so nex-code asked for another one. The
+  model answered that the evidence already exists, and nex-code replaced 3 of 18
+  correct summaries.
+
+Three runs per model on `refactor-fix-broken-import-paths`, mean time and calls:
+
+| | glm-5.4 | deepseek-v4.1-flash:1214 | installs |
+| --- | --- | --- | --- |
+| baseline `ad28e48` | 30 s, 12 | 15 s, 13 | 0 of 6 |
+| before the fix | 45 s, 11 | 24 s, 13 | 4 of 6 |
+| after the fix | 21 s, 9 | 12 s, 10 | 0 of 6 |
+
+The gate had the same blind spot and capped runs that had executed the code. It
+now accepts inline node runs that load a project file. This rule change raises
+our own score, so it was made only after approval.
+
+### Claude Code on the same 10 open tasks (macOS, one run each)
+
+| solved, mean seconds, mean calls | current loop | lean loop | Claude Code |
+| --- | --- | --- | --- |
+| glm-5.4 | 8/10, 164 s, 12 | 9/10, 190 s, 23 | 10/10, 86 s, 24 |
+| deepseek-v4.1-flash:1214 | 9/10, 72 s, 13 | 10/10, 33 s, 20 | 10/10, 32 s, 17 |
+
+Both nex-code columns were measured before the round 7 fixes. The first attempt
+to repeat them failed because of a broken link in the measuring setup.
+
+**Decision:** the current loop stays the default, `NEX_CORE=lean` stays optional.
+There is only one run per task and no holdout run, and in 7 of 18 gate runs the
+lean loop reported success without running the changed code or reading the file
+back.
+
+**Next:** repeat both loops three times with the round 7 fixes, including the
+holdout tasks, then find out why glm-5.4 needs about twice as long as in Claude
+Code.
