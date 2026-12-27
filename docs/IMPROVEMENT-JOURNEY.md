@@ -934,3 +934,36 @@ the fast model. In 21 open runs (four of them unfinished), 46 of 143 reads were 
 (round 1 targets these). Most other reads fetch one small file per call. Also
 open: `tests-duration` with glm-5.4 hit the time limit with 6 calls, nearly all
 of the output was reasoning.
+
+### Round 6 — Lean loop against the current loop, first pass
+
+Cause: many lost runs came from rules in `cli/agent.js` that steer the model.
+`NEX_CORE=lean` runs a plain loop (`cli/core/loop.js`, about 600 lines) with the
+same permissions, safety rules, git preflight and SSH limits.
+
+Measured on macOS, one run per cell, 10 open tasks both loops finished:
+
+| solved, mean seconds, mean calls | current loop | lean loop |
+| --- | --- | --- |
+| glm-5.4 | 8/10, 164 s, 12 | 9/10, 190 s, 23 |
+| deepseek-v4.1-flash:1214 | 9/10, 72 s, 13 | 10/10, 33 s, 20 |
+| failed but reported success | 3 | 1 |
+
+`long-thirty-modules` distorts the means. There the current loop split the
+request into sub-agents, which failed with both models (counted as 0 calls), and
+the lean loop solved it with 94 and 98 calls.
+
+The four tasks behind rounds 2, 4 and 5, one run each: before the fixes 2/4 with
+glm-5.4 and 4/4 with the fast model (44 s, 20 calls), after them 4/4 and 4/4
+(35 s, 13 calls). `node -e` (round 3) was not measured on its own.
+
+Also fixed, unit-tested only: a failed split now falls back to the normal loop,
+and server and daemon mode use the status a run returns.
+
+**Not decided yet:** the lean loop becomes the default only after three runs per
+task and the holdout tasks. The Ollama session limit stopped the first pass
+after 51 runs.
+
+**Next:** the first request is about 27,000 tokens by our own estimate, mostly
+fixed rules and 57 tool definitions. Try a shorter prompt and fewer tools in the
+lean loop.
