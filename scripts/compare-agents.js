@@ -576,8 +576,9 @@ async function main() {
       path.join(REPO, "package.json"),
       path.join(out, "nex", "package.json"),
     );
+    // The sandbox hides REPO when it is a copy, so link to the real directory
     fs.symlinkSync(
-      path.join(REPO, "node_modules"),
+      fs.realpathSync(path.join(REPO, "node_modules")),
       path.join(out, "nex", "node_modules"),
     );
   }
