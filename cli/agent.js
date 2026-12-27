@@ -4454,7 +4454,7 @@ function _buildPostEditVerifyPrompt(filesModified, commands, relatedTests) {
       "When the change is complete, run the narrowest relevant check. The edit result already confirms what was written, so do not re-read the file(s) first.";
   } else if ([...(filesModified || [])].some((f) => EXECUTABLE_CODE_FILE.test(f))) {
     instruction =
-      "This project defines no test, lint or build command for this change. When the change is complete, execute the changed code once to confirm it works. The edit result already confirms what was written, so do not re-read the file(s) first.";
+      "This project defines no test, lint or build command for this change. When the change is complete, execute the changed code once to confirm it works. If it cannot run because a package is missing, do not install packages or change the package manifest: check the syntax instead and name the gap in your summary. The edit result already confirms what was written, so do not re-read the file(s) first.";
   } else {
     instruction =
       "This project defines no test, lint or build command for this change. Read the changed file(s) back once; that is sufficient verification. Do not search for or improvise other checks unless the task asks for one.";

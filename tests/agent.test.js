@@ -6908,6 +6908,7 @@ describe("agent.js", () => {
       const prompt = _buildPostEditVerifyPrompt(new Set(["conf/app.conf", "src/app.py"]), [], []);
       expect(prompt).toMatch(/execute the changed code once/i);
       expect(prompt).not.toMatch(/back once/i);
+      expect(prompt).toMatch(/do not install/i);
     });
 
     it.each([
