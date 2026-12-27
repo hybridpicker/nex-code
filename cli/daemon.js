@@ -142,7 +142,9 @@ async function runTask(taskStr, autoConfirm, logFile, notifyChannels, triggerTyp
   let error = null;
 
   try {
-    await processInput(taskStr, null, { autoConfirm });
+    const result = await processInput(taskStr, null, { autoConfirm });
+    if (result?.success === false)
+      throw new Error(result.reason || result.status || "run failed");
   } catch (err) {
     status = "error";
     error = err.message;

@@ -255,6 +255,28 @@ describe("startServerMode", () => {
     });
   });
 
+  test("trusts the reported status of a run over the wording of its messages", async () => {
+    startFresh();
+    const done = { role: "assistant", content: "Implemented the fix and verified it." };
+    const stop = {
+      role: "assistant",
+      content: "Stopping without reporting success: the turn limit of 5 was reached.",
+    };
+    getConversationMessages
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([done, stop]);
+    processInput.mockResolvedValueOnce({ success: false, status: "turn_limit" });
+
+    await mockLineHandler('{"type":"chat","id":"msg-status","text":"hello"}');
+
+    const doneMsg = stdoutWrites.find((w) => w.includes('"msg-status"'));
+    expect(JSON.parse(doneMsg)).toMatchObject({
+      status: "stalled",
+      success: false,
+      summary: expect.stringContaining("turn limit"),
+    });
+  });
+
   test("keeps completed implementation summaries as success", async () => {
     startFresh();
     getConversationMessages

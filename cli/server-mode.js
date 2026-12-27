@@ -66,7 +66,7 @@ function looksLikeCompletedWork(text) {
   );
 }
 
-function classifyTurnOutcome(turnMessages) {
+function classifyTurnOutcome(turnMessages, runResult = null) {
   const assistantMessages = Array.isArray(turnMessages)
     ? turnMessages
         .filter(
@@ -82,6 +82,15 @@ function classifyTurnOutcome(turnMessages) {
       status: "stalled",
       success: false,
       summary: "The run stopped without a final assistant response.",
+    };
+  }
+
+  // The lean core reports how the run ended; the texts below are only a guess
+  if (runResult?.success === false) {
+    return {
+      status: "stalled",
+      success: false,
+      summary: summarizeAssistantText(lastAssistant),
     };
   }
 
@@ -282,12 +291,17 @@ function startServerMode() {
             ? beforeSnapshot
             : [];
           const beforeCount = beforeMessages.length;
-          await processInput(msg.text, serverHooks, { serverMode: true });
+          const result = await processInput(msg.text, serverHooks, {
+            serverMode: true,
+          });
           const afterSnapshot = getConversationMessages?.();
           const afterMessages = Array.isArray(afterSnapshot)
             ? afterSnapshot
             : [];
-          const outcome = classifyTurnOutcome(afterMessages.slice(beforeCount));
+          const outcome = classifyTurnOutcome(
+            afterMessages.slice(beforeCount),
+            result,
+          );
           if (!activeRun?.cancelEmitted) {
             emit({ type: "done", id: msgId, ...outcome });
           }

@@ -347,6 +347,42 @@ describe("startDaemon()", () => {
 
     jest.useRealTimers();
   });
+
+  it("logs an error when a run stops without success", async () => {
+    jest.useFakeTimers();
+    jest.spyOn(fs, "existsSync").mockReturnValue(true);
+    const append = jest
+      .spyOn(fs, "appendFileSync")
+      .mockImplementation(() => {});
+
+    processInput.mockResolvedValueOnce({
+      success: false,
+      status: "turn_limit",
+      reason: "turn limit reached",
+    });
+
+    mockReadFileSync(
+      makeConfig([
+        { on: "schedule", cron: "*/1 * * * *", task: "risky task", auto: true },
+      ], { logFile: ".nex/daemon.log" }),
+    );
+    execSync.mockReturnValue("abc123\n");
+
+    let scheduledFn;
+    jest.spyOn(global, "setInterval").mockImplementation((fn, _ms) => {
+      scheduledFn = fn;
+      return 11;
+    });
+
+    startDaemon(".nex/daemon.json");
+
+    await scheduledFn();
+    expect(append.mock.calls.map((c) => String(c[1])).join()).toContain(
+      '"status":"error"',
+    );
+
+    jest.useRealTimers();
+  });
 });
 
 // ─── parseCronToMs helper tests ───────────────────────────────────────────────
