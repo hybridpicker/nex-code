@@ -7467,24 +7467,27 @@ async function processInput(userInput, serverHooks = null, opts = {}) {
         workerModel: opts.model,
       });
 
-      // Persist synthesis into conversationMessages so autosave captures
-      // the actual result (benchmark reads _autosave.json for scoring)
-      if (orchResult && orchResult.synthesis) {
-        const synthText = orchResult.synthesis.summary || "";
-        const filesInfo = orchResult.synthesis.filesChanged?.length
-          ? `\n\nFiles changed: ${orchResult.synthesis.filesChanged.join(", ")}`
-          : "";
-        const conflictInfo = orchResult.synthesis.conflicts?.length
-          ? `\n\nConflicts:\n${orchResult.synthesis.conflicts.map((c) => `- ${c}`).join("\n")}`
-          : "";
-        conversationMessages.push({
-          role: "assistant",
-          content: synthText + filesInfo + conflictInfo,
-        });
-        saveNow(conversationMessages);
-        _scoreAndPrint(conversationMessages);
+      // Without sub-agent results nothing was done, so the normal loop takes over
+      if (orchResult?.results?.length !== 0) {
+        // Persist synthesis into conversationMessages so autosave captures
+        // the actual result (benchmark reads _autosave.json for scoring)
+        if (orchResult && orchResult.synthesis) {
+          const synthText = orchResult.synthesis.summary || "";
+          const filesInfo = orchResult.synthesis.filesChanged?.length
+            ? `\n\nFiles changed: ${orchResult.synthesis.filesChanged.join(", ")}`
+            : "";
+          const conflictInfo = orchResult.synthesis.conflicts?.length
+            ? `\n\nConflicts:\n${orchResult.synthesis.conflicts.map((c) => `- ${c}`).join("\n")}`
+            : "";
+          conversationMessages.push({
+            role: "assistant",
+            content: synthText + filesInfo + conflictInfo,
+          });
+          saveNow(conversationMessages);
+          _scoreAndPrint(conversationMessages);
+        }
+        return orchResult;
       }
-      return orchResult;
     }
 
     if (complexity.isComplex && process.stdout.isTTY) {

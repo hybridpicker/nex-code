@@ -1250,6 +1250,25 @@ describe("agent.js", () => {
       expect(executeTool).toHaveBeenCalledTimes(3);
     });
 
+    it("works on the request itself when splitting it into agents fails", async () => {
+      const orchestrator = require("../cli/orchestrator");
+      orchestrator.detectComplexPrompt.mockReturnValueOnce({
+        isComplex: true,
+        estimatedGoals: 9,
+        distinctTargets: 9,
+      });
+      orchestrator.runOrchestrated.mockResolvedValueOnce({
+        results: [],
+        synthesis: { summary: "Decompose failed: empty response" },
+      });
+      mockStream("Handled it myself.");
+      await processInput("do nine things", null, { autoOrchestrate: true });
+      expect(orchestrator.runOrchestrated).toHaveBeenCalled();
+      const texts = getConversationMessages().map((m) => String(m.content));
+      expect(texts).toContain("Handled it myself.");
+      expect(texts.join()).not.toContain("Decompose failed");
+    });
+
     it("non-safe tools flush batch first", async () => {
       mockStream("", [
         {
