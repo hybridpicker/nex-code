@@ -88,7 +88,8 @@ function seatbeltProfile({ runDir, readable, network }) {
     '(deny file-write* (subpath "/"))',
     `(allow file-write* (subpath ${quote(visible[0])}) (regex #"^/dev/"))`,
     '(deny file-read* (subpath "/Users") (subpath "/private/tmp") (subpath "/private/var/folders") (regex #"^/Vol"))',
-    `(allow file-read-metadata ${literals})`,
+    // Agents look up /tmp; writing there stays forbidden
+    `(allow file-read-metadata ${literals} (literal "/private/tmp"))`,
     `(allow file-read* ${subpaths})`,
     "(deny signal)",
     "(allow signal (target same-sandbox))",
@@ -102,7 +103,6 @@ function seatbeltProfile({ runDir, readable, network }) {
           '(allow network* (local ip "localhost:*") (remote ip "localhost:*"))',
           // Hidden tests copy the project here to plant bugs
           '(allow file-read* file-write* (regex #"^/private/tmp/mutant-"))',
-          '(allow file-read-metadata (literal "/private/tmp"))',
         ]),
   ].join("\n");
 }
