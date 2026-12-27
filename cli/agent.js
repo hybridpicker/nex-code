@@ -4478,6 +4478,20 @@ function _buildPostEditVerifyPrompt(filesModified, commands, relatedTests) {
   return lines.join("\n");
 }
 
+// `node -e` or a heredoc that loads a project file runs that code, so it proves as
+// much as a script does. Inline code that writes files is an edit, not a check.
+function _runsProjectCodeInline(command) {
+  return (
+    /\bnode\s+(?:--?[\w=-]+\s+)*(?:-e|--eval|-p|--print|-(?=\s*<<))/i.test(
+      command,
+    ) &&
+    (/\b(?:require|import)\s*\(?\s*\\?["'`]\.{0,2}\//.test(command) ||
+      (/\brequire\(\s*[a-z_$][\w$.]*\s*\)/i.test(command) &&
+        /["'`]\.{0,2}\//.test(command))) &&
+    !/\b(?:writeFile|appendFile|unlink|rmSync|rename)/.test(command)
+  );
+}
+
 function _isVerificationCommandCall(prep) {
   if (!prep || !prep.fnName) return false;
   if (!["bash", "ssh_exec"].includes(prep.fnName)) return false;
@@ -4485,7 +4499,9 @@ function _isVerificationCommandCall(prep) {
   return (
     /\b(test|jest|vitest|pytest|mocha|rspec|phpunit|cargo test|go test|tsc|build|lint|eslint|check)\b/.test(
       cmd,
-    ) || /\bnode\s+["']?[\w./ -]+\.(?:c?js|mjs)\b/.test(cmd)
+    ) ||
+    /\bnode\s+["']?[\w./ -]+\.(?:c?js|mjs)\b/.test(cmd) ||
+    _runsProjectCodeInline(String(prep.args?.command || ""))
   );
 }
 
@@ -15752,6 +15768,7 @@ module.exports = {
   getProjectContextHash,
   _inferVerificationCommands,
   _buildPostEditVerifyPrompt,
+  _isVerificationCommandCall,
   _extractRequiredVerificationCommands,
   _extractExactRequiredVerificationCommands,
   _inferRelevantTests,

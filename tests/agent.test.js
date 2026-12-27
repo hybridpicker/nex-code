@@ -340,6 +340,7 @@ const {
   setMaxIterations,
   _inferVerificationCommands,
   _buildPostEditVerifyPrompt,
+  _isVerificationCommandCall,
   _inferRelevantTests,
   _inferSymbolTargets,
   _extractExactVerificationOnlyCommand,
@@ -6907,6 +6908,25 @@ describe("agent.js", () => {
       const prompt = _buildPostEditVerifyPrompt(new Set(["conf/app.conf", "src/app.py"]), [], []);
       expect(prompt).toMatch(/execute the changed code once/i);
       expect(prompt).not.toMatch(/back once/i);
+    });
+
+    it.each([
+      `node -e "require('./models/user.js'); console.log('ok')"`,
+      `node -e '\nconst { Seq } = require("./sequencer.js");\nconsole.log(new Seq())\n'`,
+      `node -e 'for (const m of ["./models/user.js", "./models/post.js"]) { console.log(Object.keys(require(m))) }'`,
+      `node --input-type=module -e "import('./src/a.mjs').then(console.log)"`,
+      "node - <<'EOF'\nconst a = require('../lib/a');\nconsole.log(a)\nEOF",
+    ])("counts running project code inline as a check: %s", (command) => {
+      expect(_isVerificationCommandCall({ fnName: "bash", args: { command } })).toBe(true);
+    });
+
+    it.each([
+      `node -e "console.log(process.version)"`,
+      `node -e "console.log(require('fs').readFileSync('./a.js','utf8'))"`,
+      `node -e "const a=require('./a.json');require('fs').writeFileSync('./a.json','{}')"`,
+      `grep -n "require('./a')" src/index.js`,
+    ])("does not count other commands as a check: %s", (command) => {
+      expect(_isVerificationCommandCall({ fnName: "bash", args: { command } })).toBe(false);
     });
 
     it("accepts one readback when no check exists", () => {
