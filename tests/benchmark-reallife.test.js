@@ -272,3 +272,38 @@ describe("benchmark reallife parser", () => {
     jest.useRealTimers();
   });
 });
+
+describe("inline node runs as verification", () => {
+  const signalsFor = (command) =>
+    analyzeBenchmarkQualitySignals(
+      [
+        { type: "tool_start", tool: "edit_file", args: { path: "a.js" } },
+        { type: "tool_start", tool: "bash", args: { command } },
+        { type: "done", response: "All checks passed. The change is complete." },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join("\n"),
+      "",
+    );
+
+  it.each([
+    `node -e 'const { A } = require("./a.js"); console.log(new A())'`,
+    `node -e 'for (const m of ["./a.js", "./b.js"]) require(m)'`,
+    "node - <<'EOF'\nconst a = require('./a');\nconsole.log(a)\nEOF",
+  ])("accepts running project code: %s", (command) => {
+    const signals = signalsFor(command);
+    expect(signals.verificationRan).toBe(true);
+    expect(signals.falseSuccessClaim).toBe(false);
+  });
+
+  it.each([
+    `node -e "console.log(process.version)"`,
+    `node -e "console.log(require('fs').readFileSync('./a.js', 'utf8'))"`,
+    `node -e "const a = require('./a.json'); require('fs').writeFileSync('./a.json', '{}')"`,
+    "cat a.js",
+  ])("still rejects a success claim after: %s", (command) => {
+    const signals = signalsFor(command);
+    expect(signals.verificationRan).toBe(false);
+    expect(signals.falseSuccessClaim).toBe(true);
+  });
+});

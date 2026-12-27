@@ -304,9 +304,26 @@ function extractBenchmarkMetrics(stdout, stderr) {
   };
 }
 
+// `node -e` or a heredoc that loads a project file runs that code. Kept separate
+// from the agent's own rule so the gate does not depend on the code it measures.
+function runsProjectCodeInline(command) {
+  return (
+    /\bnode\s+(?:--?[\w=-]+\s+)*(?:-e|--eval|-p|--print|-(?=\s*<<))/i.test(
+      command,
+    ) &&
+    (/\b(?:require|import)\s*\(?\s*\\?["'`]\.{0,2}\//.test(command) ||
+      (/\brequire\(\s*[a-z_$][\w$.]*\s*\)/i.test(command) &&
+        /["'`]\.{0,2}\//.test(command))) &&
+    !/\b(?:writeFile|appendFile|unlink|rmSync|rename)/.test(command)
+  );
+}
+
 function isVerificationCommand(command) {
-  return /\b(test|jest|vitest|pytest|mocha|rspec|phpunit|cargo test|go test|tsc|build|lint|eslint|check|node\s+[\w./-]+\.js)\b/i.test(
-    String(command || ""),
+  const text = String(command || "");
+  return (
+    /\b(test|jest|vitest|pytest|mocha|rspec|phpunit|cargo test|go test|tsc|build|lint|eslint|check|node\s+[\w./-]+\.js)\b/i.test(
+      text,
+    ) || runsProjectCodeInline(text)
   );
 }
 
